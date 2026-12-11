@@ -91,6 +91,16 @@ async function sendOtpWhatsApp(phone: string, name: string, otp: string) {
     return { ok: false as const, reason: "send_failed" as const };
   }
 
+  try {
+    const data = (await res.json()) as { status?: boolean; reason?: string };
+    if (data && data.status === false) {
+      console.error("Fonnte rejected OTP:", data.reason);
+      return { ok: false as const, reason: "send_failed" as const };
+    }
+  } catch {
+    // Abaikan jika respons bukan JSON
+  }
+
   return { ok: true as const };
 }
 

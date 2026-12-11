@@ -13,6 +13,8 @@ export async function GET() {
   const authSecretConfigured = Boolean(
     process.env.NEXTAUTH_SECRET || process.env.AUTH_SECRET
   );
+  const waOtpConfigured = Boolean(process.env.FONNTE_TOKEN?.trim());
+  const emailOtpConfigured = Boolean(process.env.RESEND_API_KEY?.trim());
 
   let dbConnected = false;
   let dbError: string | null = null;
@@ -36,6 +38,8 @@ export async function GET() {
     db_connected: dbConnected,
     db_error: dbError,
     auth_secret_configured: authSecretConfigured,
+    wa_otp_configured: waOtpConfigured,
+    email_otp_configured: emailOtpConfigured,
     timestamp: new Date().toISOString(),
   });
 }
