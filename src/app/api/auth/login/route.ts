@@ -1,35 +1,46 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
 import { setSessionCookie, signSessionToken, verifyPassword } from "@/lib/auth";
-import { cleanText, isValidEmail } from "@/lib/validators";
+import { cleanText, getPhoneVariants } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const email = cleanText(body?.email, 180).toLowerCase();
+    const rawIdentifier = cleanText(body?.identifier ?? body?.email, 180);
     const password = typeof body?.password === "string" ? body.password : "";
 
-    if (!isValidEmail(email) || !password) {
+    if (!rawIdentifier || !password) {
       return NextResponse.json(
-        { error: "Email dan password wajib diisi dengan benar." },
+        { error: "Username / Email / No. WA dan password wajib diisi." },
         { status: 400 }
       );
+    }
+
+    const normalizedLower = rawIdentifier.toLowerCase();
+    const phoneVariants = getPhoneVariants(rawIdentifier);
+
+    const conditions = [
+      eq(users.email, normalizedLower),
+      eq(users.username, normalizedLower),
+    ];
+    if (phoneVariants.length > 0) {
+      conditions.push(inArray(users.phone, phoneVariants));
     }
 
     const db = getDb();
     const [user] = await db
       .select()
       .from(users)
-      .where(eq(users.email, email))
+      .where(or(...conditions))
       .limit(1);
 
     if (!user) {
       return NextResponse.json(
-        { error: "Email atau password tidak sesuai." },
+        { error: "Akun atau password tidak sesuai." },
         { status: 401 }
       );
     }
@@ -37,7 +48,7 @@ export async function POST(req: Request) {
     const isMatch = await verifyPassword(password, user.password_hash);
     if (!isMatch) {
       return NextResponse.json(
-        { error: "Email atau password tidak sesuai." },
+        { error: "Akun atau password tidak sesuai." },
         { status: 401 }
       );
     }
@@ -46,6 +57,7 @@ export async function POST(req: Request) {
       userId: user.id,
       email: user.email,
       name: user.name,
+      role: user.role,
     });
     setSessionCookie(token);
 
@@ -53,9 +65,11 @@ export async function POST(req: Request) {
       user: {
         id: user.id,
         name: user.name,
+        username: user.username,
         email: user.email,
         motor_type: user.motor_type,
         phone: user.phone,
+        role: user.role,
         created_at: user.created_at,
       },
     });

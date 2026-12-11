@@ -3,14 +3,14 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, LogIn, Navigation } from "lucide-react";
+import { Eye, EyeOff, KeyRound, LogIn, Navigation } from "lucide-react";
 import { useApp } from "@/components/ToastProvider";
 import { clearAllCache } from "@/lib/cache";
 
 export default function LoginPage() {
   const router = useRouter();
   const { setUser, showToast } = useApp();
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -24,18 +24,18 @@ export default function LoginPage() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim(), password }),
+        body: JSON.stringify({ identifier: identifier.trim(), password }),
       });
       const data = await res.json();
       if (!res.ok) {
-        showToast(data?.error ?? "Email atau password salah.", "error");
+        showToast(data?.error ?? "Akun atau password salah.", "error");
         return;
       }
 
       clearAllCache();
       setUser(data.user);
       showToast(`Selamat datang kembali, ${data.user.name}!`, "success");
-      router.push("/");
+      router.push(data.user.role === "admin" ? "/admin" : "/");
     } catch {
       showToast("Koneksi terputus saat mencoba masuk.", "error");
     } finally {
@@ -55,7 +55,7 @@ export default function LoginPage() {
               Masuk Ludo Touring
             </h1>
             <p className="text-xs text-zinc-400">
-              Akses jadwal, Live Radar & patungan rombongan
+              Gunakan Username, Email, atau No. WhatsApp
             </p>
           </div>
         </div>
@@ -63,23 +63,32 @@ export default function LoginPage() {
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-zinc-300">
-              Email Rider
+              Username / Email / No. WhatsApp
             </label>
             <input
-              type="email"
+              type="text"
               required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="rider@ludotouring.id"
+              autoComplete="username"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              placeholder="raka / raka@ludotouring.id / 0812..."
               className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/30"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-zinc-300">
-              Password
-            </label>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="block text-xs font-semibold text-zinc-300">
+                Password
+              </label>
+              <Link
+                href="/forgot-password"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-orange-400 hover:text-orange-300"
+              >
+                <KeyRound className="h-3 w-3" />
+                Lupa Password?
+              </Link>
+            </div>
             <div className="relative">
               <input
                 type={showPass ? "text" : "password"}

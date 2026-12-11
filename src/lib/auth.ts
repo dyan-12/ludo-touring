@@ -12,14 +12,17 @@ export interface SessionPayload {
   userId: number;
   email: string;
   name: string;
+  role: string;
 }
 
 export interface SafeUser {
   id: number;
   name: string;
+  username: string | null;
   email: string;
   motor_type: string;
   phone: string;
+  role: string;
   created_at: Date;
 }
 
@@ -50,6 +53,7 @@ export async function signSessionToken(payload: SessionPayload): Promise<string>
     userId: payload.userId,
     email: payload.email,
     name: payload.name,
+    role: payload.role,
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
@@ -68,6 +72,7 @@ export async function verifySessionToken(
       userId,
       email: String(payload.email ?? ""),
       name: String(payload.name ?? ""),
+      role: String(payload.role ?? "member"),
     };
   } catch {
     return null;
@@ -106,9 +111,11 @@ export async function getCurrentUser(): Promise<SafeUser | null> {
     .select({
       id: users.id,
       name: users.name,
+      username: users.username,
       email: users.email,
       motor_type: users.motor_type,
       phone: users.phone,
+      role: users.role,
       created_at: users.created_at,
     })
     .from(users)

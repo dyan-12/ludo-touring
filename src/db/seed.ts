@@ -1,15 +1,45 @@
 import "dotenv/config";
 import bcrypt from "bcryptjs";
-import { eq } from "drizzle-orm";
+import { eq, isNull } from "drizzle-orm";
 import { getDb } from "./index";
 import { expenses, tourParticipants, tours, users } from "./schema";
 
 async function seed() {
   const db = getDb();
 
+  // Pastikan user yang sudah ada memiliki username & minimal 1 admin aktif
+  const rakaExisting = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, "raka@ludotouring.id"))
+    .limit(1);
+
+  if (rakaExisting[0]) {
+    await db
+      .update(users)
+      .set({
+        username: rakaExisting[0].username ?? "raka",
+        role: "admin",
+      })
+      .where(eq(users.id, rakaExisting[0].id));
+  }
+
+  const usersMissingUsername = await db
+    .select({ id: users.id, email: users.email })
+    .from(users)
+    .where(isNull(users.username));
+
+  for (const u of usersMissingUsername) {
+    const base = u.email.split("@")[0].replace(/[^a-z0-9_]/gi, "").toLowerCase() || "rider";
+    await db
+      .update(users)
+      .set({ username: `${base}_${u.id}` })
+      .where(eq(users.id, u.id));
+  }
+
   const existingTours = await db.select({ id: tours.id }).from(tours).limit(1);
   if (existingTours.length > 0) {
-    console.log("Database sudah memiliki data touring. Seed dilewati agar aman.");
+    console.log("Sinkronisasi admin/username selesai. Data touring sudah ada.");
     return;
   }
 
@@ -18,24 +48,30 @@ async function seed() {
   const demoUsers = [
     {
       name: "Raka Pratama",
+      username: "raka",
       email: "raka@ludotouring.id",
       password_hash: passwordHash,
       motor_type: "Yamaha XMAX 250",
       phone: "081234567801",
+      role: "admin",
     },
     {
       name: "Dimas Wijaya",
+      username: "dimas",
       email: "dimas@ludotouring.id",
       password_hash: passwordHash,
       motor_type: "Honda ADV 160",
       phone: "081234567802",
+      role: "member",
     },
     {
       name: "Bagus Santoso",
+      username: "bagus",
       email: "bagus@ludotouring.id",
       password_hash: passwordHash,
       motor_type: "Kawasaki Versys-X 250",
       phone: "081234567803",
+      role: "member",
     },
   ];
 
@@ -125,7 +161,7 @@ async function seed() {
     },
   ]);
 
-  console.log("Seed demo Ludo Touring berhasil dijalankan. Login demo: raka@ludotouring.id / Ludo1234!");
+  console.log("Seed demo Ludo Touring berhasil. Admin demo: raka@ludotouring.id (username: raka) / Ludo1234!");
 }
 
 seed().catch((error) => {

@@ -9,17 +9,27 @@ import {
   LogOut,
   Menu,
   Navigation,
+  Radio,
+  Shield,
   ShieldAlert,
   User,
   UserPlus,
   X,
 } from "lucide-react";
+import { DeviceClock } from "./DeviceClock";
 import { useApp } from "./ToastProvider";
 
 export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, logout, confirmAction } = useApp();
+  const {
+    user,
+    logout,
+    confirmAction,
+    radarAlwaysOn,
+    setRadarAlwaysOn,
+    radarGpsState,
+  } = useApp();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const handleLogout = async () => {
@@ -38,49 +48,91 @@ export function Navbar() {
 
   const isHome = pathname === "/";
   const isProfile = pathname === "/profile";
+  const isAdmin = pathname === "/admin";
   const isTourDetail = pathname.startsWith("/tours/");
+  const userIsAdmin = user?.role === "admin";
 
   return (
     <>
       {/* Top Navbar (Desktop & Mobile) */}
       <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-obsidian-950/90 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <Link
-            href="/"
-            className="flex items-center gap-2.5 transition hover:opacity-90"
-          >
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-orange-500/40 bg-gradient-to-br from-orange-500/20 to-red-600/20 text-orange-400 shadow-glow">
-              <Navigation className="h-4.5 w-4.5" />
-            </span>
-            <div className="leading-tight">
-              <span className="block text-sm font-extrabold tracking-tight text-white sm:text-base">
-                LUDO <span className="text-orange-500">TOURING</span>
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <Link
+              href="/"
+              className="flex items-center gap-2.5 transition hover:opacity-90"
+            >
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-orange-500/40 bg-gradient-to-br from-orange-500/20 to-red-600/20 text-orange-400 shadow-glow">
+                <Navigation className="h-4.5 w-4.5" />
               </span>
-              <span className="hidden text-[10px] font-medium tracking-wider text-zinc-400 sm:block">
-                RIDE TOGETHER • LIVE RADAR
-              </span>
+              <div className="leading-tight">
+                <span className="block text-sm font-extrabold tracking-tight text-white sm:text-base">
+                  LUDO <span className="text-orange-500">TOURING</span>
+                </span>
+                <span className="hidden text-[10px] font-medium tracking-wider text-zinc-400 sm:block">
+                  RIDE TOGETHER • LIVE RADAR
+                </span>
+              </div>
+            </Link>
+
+            <div className="hidden sm:block">
+              <DeviceClock />
             </div>
-          </Link>
+          </div>
 
           {/* Desktop Navigation */}
           <nav className="hidden items-center gap-2 md:flex">
+            {user && (
+              <button
+                type="button"
+                onClick={() => setRadarAlwaysOn(!radarAlwaysOn)}
+                title="Klik untuk mengaktifkan/menjeda pengiriman lokasi GPS otomatis saat aplikasi terbuka"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  radarAlwaysOn
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                    : "border-zinc-700 bg-obsidian-900 text-zinc-400"
+                }`}
+              >
+                <Radio
+                  className={`h-3.5 w-3.5 ${
+                    radarAlwaysOn ? "animate-pulse text-emerald-400" : ""
+                  }`}
+                />
+                <span>GPS: {radarGpsState}</span>
+              </button>
+            )}
+
             <Link
               href="/"
-              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-medium transition ${
+              className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium transition ${
                 isHome
                   ? "bg-orange-500/15 text-orange-400"
                   : "text-zinc-300 hover:bg-obsidian-800 hover:text-white"
               }`}
             >
               <Compass className="h-4 w-4" />
-              Jadwal Touring
+              Jadwal
             </Link>
+
+            {userIsAdmin && (
+              <Link
+                href="/admin"
+                className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold transition ${
+                  isAdmin
+                    ? "bg-amber-500/20 text-amber-300"
+                    : "text-amber-300/90 hover:bg-obsidian-800 hover:text-amber-200"
+                }`}
+              >
+                <Shield className="h-4 w-4" />
+                Admin
+              </Link>
+            )}
 
             {user ? (
               <>
                 <Link
                   href="/profile"
-                  className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-medium transition ${
+                  className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium transition ${
                     isProfile
                       ? "bg-orange-500/15 text-orange-400"
                       : "text-zinc-300 hover:bg-obsidian-800 hover:text-white"
@@ -105,14 +157,14 @@ export function Navbar() {
               <>
                 <Link
                   href="/login"
-                  className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-medium text-zinc-300 transition hover:bg-obsidian-800 hover:text-white"
+                  className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium text-zinc-300 transition hover:bg-obsidian-800 hover:text-white"
                 >
                   <LogIn className="h-4 w-4" />
                   Masuk
                 </Link>
                 <Link
                   href="/register"
-                  className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-red-600 px-4 py-2 text-sm font-semibold text-white shadow-glow transition hover:brightness-110"
+                  className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-red-600 px-3.5 py-2 text-sm font-semibold text-white shadow-glow transition hover:brightness-110"
                 >
                   <UserPlus className="h-4 w-4" />
                   Daftar Rider
@@ -121,13 +173,11 @@ export function Navbar() {
             )}
           </nav>
 
-          {/* Mobile Right Overflow Button */}
-          <div className="flex items-center gap-2 md:hidden">
-            {user && (
-              <span className="max-w-[130px] truncate rounded-lg border border-zinc-800 bg-obsidian-900 px-2.5 py-1 text-xs font-medium text-zinc-300">
-                {user.name.split(" ")[0]}
-              </span>
-            )}
+          {/* Mobile Right Controls: Clock + Overflow Menu */}
+          <div className="flex items-center gap-1.5 md:hidden">
+            <div className="sm:hidden">
+              <DeviceClock compact />
+            </div>
             <button
               type="button"
               onClick={() => setDrawerOpen((prev) => !prev)}
@@ -180,6 +230,21 @@ export function Navbar() {
                 Beranda & Jadwal Touring
               </Link>
 
+              {userIsAdmin && (
+                <Link
+                  href="/admin"
+                  onClick={() => setDrawerOpen(false)}
+                  className={`flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-semibold ${
+                    isAdmin
+                      ? "bg-amber-500/20 text-amber-300"
+                      : "text-amber-300 hover:bg-obsidian-800"
+                  }`}
+                >
+                  <Shield className="h-4 w-4" />
+                  Dashboard Admin
+                </Link>
+              )}
+
               {user ? (
                 <>
                   <Link
@@ -192,8 +257,25 @@ export function Navbar() {
                     }`}
                   >
                     <User className="h-4 w-4" />
-                    Profil & Garasi Motor
+                    Profil, Garasi & Radar GPS
                   </Link>
+
+                  <button
+                    type="button"
+                    onClick={() => setRadarAlwaysOn(!radarAlwaysOn)}
+                    className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                      radarAlwaysOn
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                        : "border-zinc-700 bg-obsidian-950 text-zinc-400"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Radio className="h-4 w-4" />
+                      Radar Lintas Halaman
+                    </span>
+                    <span>{radarAlwaysOn ? "AKTIF" : "JEDA"}</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={handleLogout}
@@ -228,11 +310,12 @@ export function Navbar() {
             <div className="mt-auto rounded-xl border border-zinc-800 bg-obsidian-950 p-3 text-xs text-zinc-400">
               <div className="flex items-center gap-1.5 font-semibold text-orange-400">
                 <ShieldAlert className="h-3.5 w-3.5" />
-                Tips Keselamatan
+                Info GPS Radar
               </div>
               <p className="mt-1 leading-relaxed">
-                Aktifkan izin GPS pada halaman Live Radar agar posisi terpantau Road
-                Captain & Sweeper.
+                Selama tab/aplikasi dibuka, posisi Anda otomatis terkirim ke peta
+                rombongan. Aktifkan mode Jaga Layar Nyala di halaman Profil saat
+                touring.
               </p>
             </div>
           </div>
@@ -244,7 +327,7 @@ export function Navbar() {
         aria-label="Navigasi Utama Mobile"
         className="fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800/90 bg-obsidian-950/95 backdrop-blur-md md:hidden"
       >
-        <div className="grid grid-cols-3">
+        <div className={`grid ${userIsAdmin ? "grid-cols-4" : "grid-cols-3"}`}>
           <Link
             href="/"
             className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition ${
@@ -254,6 +337,18 @@ export function Navbar() {
             <Compass className="h-4.5 w-4.5" />
             <span>Jadwal</span>
           </Link>
+
+          {userIsAdmin && (
+            <Link
+              href="/admin"
+              className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition ${
+                isAdmin ? "text-amber-300" : "text-zinc-400 hover:text-amber-200"
+              }`}
+            >
+              <Shield className="h-4.5 w-4.5" />
+              <span>Admin</span>
+            </Link>
+          )}
 
           <Link
             href={user ? "/profile" : "/login"}

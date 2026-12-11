@@ -12,10 +12,12 @@ import {
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
+  username: text("username").unique(),
   email: text("email").notNull().unique(),
   password_hash: text("password_hash").notNull(),
   motor_type: text("motor_type").notNull(),
   phone: text("phone").notNull(),
+  role: text("role").notNull().default("member"),
   created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -72,7 +74,20 @@ export const expenses = pgTable("expenses", {
   created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const passwordResetOtps = pgTable("password_reset_otps", {
+  id: serial("id").primaryKey(),
+  user_id: integer("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  channel: text("channel").notNull(), // "email" | "whatsapp"
+  otp_hash: text("otp_hash").notNull(),
+  expires_at: timestamp("expires_at", { withTimezone: true }).notNull(),
+  used_at: timestamp("used_at", { withTimezone: true }),
+  created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export type UserRecord = typeof users.$inferSelect;
 export type TourRecord = typeof tours.$inferSelect;
 export type TourParticipantRecord = typeof tourParticipants.$inferSelect;
 export type ExpenseRecord = typeof expenses.$inferSelect;
+export type PasswordResetOtpRecord = typeof passwordResetOtps.$inferSelect;

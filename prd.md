@@ -130,17 +130,21 @@
 - **Target Produksi:** `https://ludo-touring.vercel.app` (PWA / Mobile-First Dark Mode oranye-merah).
 
 ### Skema Kolom Database Terkini
-- `users`: `id`, `name`, `email`, `password_hash`, `motor_type`, `phone`, `created_at`
+- `users`: `id`, `name`, `username` (UNIQUE), `email` (UNIQUE), `password_hash`, `motor_type`, `phone`, `role` (`admin` / `member`), `created_at`
 - `tours`: `id`, `tour_code`, `title`, `date`, `meeting_point`, `destination`, `distance_km`, `status`, `created_by`, `created_at`
 - `tour_participants`: `id`, `tour_id`, `user_id`, `role`, `lat`, `lng`, `is_sos`, `sos_message`, `updated_at`
 - `expenses`: `id`, `tour_id`, `title`, `amount`, `paid_by`, `created_at`
+- `password_reset_otps`: `id`, `user_id`, `channel` (`email` / `whatsapp`), `otp_hash`, `expires_at`, `used_at`, `created_at`
 
-### Logika Bisnis & Formula Hitung Terkini
+### Logik Bisnis & Formula Hitung Terkini
+- **Autentikasi & Lupa Password:** Login mendukung `username`, `email`, atau nomor WhatsApp (normalisasi `08`/`628`/`+628`) + password. Lupa password mengirim OTP 6 digit ber-TTL 10 menit melalui `RESEND_API_KEY` (Email) atau `FONNTE_TOKEN` (WhatsApp), dengan opsi cadangan Admin Reset Password di `/admin`.
+- **Dashboard Admin (`/admin`):** Khusus `users.role === "admin"`, mengelola pendaftaran member baru, ubah role, reset password, serta CRUD jadwal & tujuan touring.
+- **Jam Real-Time & Radar Lintas Halaman:** Jam header (`DeviceClock`) mendeteksi zona waktu lokal perangkat secara otomatis (`WIB`/`WITA`/`WIT`/IANA). Pelacak GPS global (`POST /api/radar/heartbeat`) terus memperbarui koordinat user ke seluruh touring aktif selama aplikasi terbuka, dilengkapi *Screen Wake Lock* agar layar tidak tidur di jalan.
 - **Pembagian Patungan:** `patunganPerOrang = Math.ceil(totalPengeluaran / jumlahPeserta)` (dengan rincian saldo `selisih = totalDibayarUser - patunganPerOrang` dan algoritma *greedy settlement* untuk meminimalkan jumlah transaksi transfer).
-- **Sinkronisasi Live Radar:** Interval *polling* dan pengiriman koordinat `navigator.geolocation` setiap `5000 ms` saat tab Live Radar aktif dan sakelar radar menyala; aksi SOS langsung memaksa pembacaan koordinat terbaru lalu mengirim `is_sos = true` dan `sos_message`.
-- **Hak Akses:** Hanya Pembuat Acara (`tours.created_by`) yang dapat mengubah `role` peserta dan `status` touring. Setiap peserta rombongan dapat menambah pengeluaran dan menonaktifkan `is_sos` miliknya sendiri.
+- **Hak Akses:** Pembuat Acara (`tours.created_by`) dan Admin (`users.role === "admin"`) dapat mengubah `role` peserta dan `status` touring. Setiap peserta rombongan dapat menambah pengeluaran dan menonaktifkan `is_sos` miliknya sendiri.
 
 ### Log Pembaruan Resmi
 - `2026-12-11`: Inisialisasi `ZettBOT.md` dan penyusunan blueprint awal `prd.md` setelah sesi wawancara produk selesai.
 - `2026-12-11`: Pembangunan penuh aplikasi **Ludo Touring** (skema Drizzle Neon, API auth/tours/radar/expenses, UI Dark Mode PWA, Leaflet Live Radar 5 detik, SOS Darurat + WhatsApp, dan Patungan + Settlement).
 - `2026-12-11`: Penambahan indikator diagnostik `db_configured` & `auth_secret_configured` pada `/api/health` dan pesan error eksplisit jika `DATABASE_URL` belum terpasang di environment produksi.
+- `2026-12-11`: Penambahan Dashboard Admin (`/admin`), jam real-time sesuai lokasi perangkat (`DeviceClock`), login multi-identitas (`username`/`email`/`WA`) + alur Lupa Password OTP (`/forgot-password` + `password_reset_otps`), serta Global Continuous Radar (`/api/radar/heartbeat`) + Screen Wake Lock.

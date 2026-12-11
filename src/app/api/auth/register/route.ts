@@ -1,9 +1,15 @@
-import { eq } from "drizzle-orm";
+import { eq, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
 import { hashPassword, setSessionCookie, signSessionToken } from "@/lib/auth";
-import { cleanPhone, cleanText, isValidEmail } from "@/lib/validators";
+import {
+  cleanPhone,
+  cleanText,
+  cleanUsername,
+  isValidEmail,
+  isValidUsername,
+} from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +17,7 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const name = cleanText(body?.name, 80);
+    const username = cleanUsername(body?.username);
     const email = cleanText(body?.email, 180).toLowerCase();
     const password = typeof body?.password === "string" ? body.password : "";
     const motorType = cleanText(body?.motor_type, 80);
@@ -19,6 +26,15 @@ export async function POST(req: Request) {
     if (!name || name.length < 2) {
       return NextResponse.json(
         { error: "Nama lengkap minimal 2 karakter." },
+        { status: 400 }
+      );
+    }
+    if (!isValidUsername(username)) {
+      return NextResponse.json(
+        {
+          error:
+            "Username wajib 3-30 karakter (huruf kecil, angka, titik, atau underscore).",
+        },
         { status: 400 }
       );
     }
@@ -49,16 +65,17 @@ export async function POST(req: Request) {
 
     const db = getDb();
     const existing = await db
-      .select({ id: users.id })
+      .select({ id: users.id, email: users.email, username: users.username })
       .from(users)
-      .where(eq(users.email, email))
+      .where(or(eq(users.email, email), eq(users.username, username)))
       .limit(1);
 
     if (existing.length > 0) {
-      return NextResponse.json(
-        { error: "Email sudah terdaftar. Silakan masuk dengan akun tersebut." },
-        { status: 409 }
-      );
+      const conflictMsg =
+        existing[0].username === username
+          ? "Username sudah dipakai rider lain. Pilih username lain."
+          : "Email sudah terdaftar. Silakan masuk dengan akun tersebut.";
+      return NextResponse.json({ error: conflictMsg }, { status: 409 });
     }
 
     const passwordHash = await hashPassword(password);
@@ -66,17 +83,21 @@ export async function POST(req: Request) {
       .insert(users)
       .values({
         name,
+        username,
         email,
         password_hash: passwordHash,
         motor_type: motorType,
         phone,
+        role: "member",
       })
       .returning({
         id: users.id,
         name: users.name,
+        username: users.username,
         email: users.email,
         motor_type: users.motor_type,
         phone: users.phone,
+        role: users.role,
         created_at: users.created_at,
       });
 
@@ -84,6 +105,7 @@ export async function POST(req: Request) {
       userId: created.id,
       email: created.email,
       name: created.name,
+      role: created.role,
     });
     setSessionCookie(token);
 

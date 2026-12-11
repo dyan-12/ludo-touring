@@ -131,9 +131,9 @@ export async function PATCH(
     if (!existing) {
       return NextResponse.json({ error: "Jadwal touring tidak ditemukan." }, { status: 404 });
     }
-    if (existing.created_by !== currentUser.id) {
+    if (existing.created_by !== currentUser.id && currentUser.role !== "admin") {
       return NextResponse.json(
-        { error: "Hanya Pembuat Acara yang berhak mengubah status touring." },
+        { error: "Hanya Pembuat Acara atau Admin yang berhak mengubah status touring." },
         { status: 403 }
       );
     }
@@ -179,9 +179,9 @@ export async function DELETE(
     if (!existing) {
       return NextResponse.json({ error: "Jadwal touring tidak ditemukan." }, { status: 404 });
     }
-    if (existing.created_by !== currentUser.id) {
+    if (existing.created_by !== currentUser.id && currentUser.role !== "admin") {
       return NextResponse.json(
-        { error: "Hanya Pembuat Acara yang dapat menghapus jadwal touring." },
+        { error: "Hanya Pembuat Acara atau Admin yang dapat menghapus jadwal touring." },
         { status: 403 }
       );
     }

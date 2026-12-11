@@ -113,7 +113,9 @@ export default function TourDetailPage() {
   }, [loadDetail]);
 
   const isCreator = Boolean(
-    user && detail && detail.tour.created_by === user.id
+    user &&
+      detail &&
+      (detail.tour.created_by === user.id || user.role === "admin")
   );
   const isJoined = Boolean(
     user &&

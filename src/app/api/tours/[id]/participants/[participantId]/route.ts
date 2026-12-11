@@ -38,9 +38,9 @@ export async function PATCH(
     if (!tour) {
       return NextResponse.json({ error: "Jadwal touring tidak ditemukan." }, { status: 404 });
     }
-    if (tour.created_by !== currentUser.id) {
+    if (tour.created_by !== currentUser.id && currentUser.role !== "admin") {
       return NextResponse.json(
-        { error: "Hanya Pembuat Acara yang berhak mengubah peran peserta." },
+        { error: "Hanya Pembuat Acara atau Admin yang berhak mengubah peran peserta." },
         { status: 403 }
       );
     }

@@ -12,6 +12,7 @@ export default function RegisterPage() {
   const { setUser, showToast } = useApp();
 
   const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [motorType, setMotorType] = useState("");
@@ -30,6 +31,7 @@ export default function RegisterPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name.trim(),
+          username: username.trim().toLowerCase(),
           email: email.trim(),
           password,
           motor_type: motorType.trim(),
@@ -65,24 +67,42 @@ export default function RegisterPage() {
               Daftar Rider Baru
             </h1>
             <p className="text-xs text-zinc-400">
-              Lengkapi identitas & jenis motor untuk masuk rombongan
+              Lengkapi identitas, username & motor untuk masuk rombongan
             </p>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-3.5">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-zinc-300">
-              Nama Lengkap / Panggilan
-            </label>
-            <input
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Contoh: Raka Pratama"
-              className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none"
-            />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                Nama Lengkap
+              </label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Raka Pratama"
+                className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                Username
+              </label>
+              <input
+                type="text"
+                required
+                value={username}
+                onChange={(e) =>
+                  setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ""))
+                }
+                placeholder="raka.rider"
+                className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none"
+              />
+            </div>
           </div>
 
           <div>

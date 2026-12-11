@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
@@ -14,9 +15,11 @@ import { clearAllCache } from "@/lib/cache";
 export interface AuthUser {
   id: number;
   name: string;
+  username?: string | null;
   email: string;
   motor_type: string;
   phone: string;
+  role?: string;
   created_at?: string;
 }
 
@@ -36,6 +39,12 @@ interface ConfirmOptions {
   danger?: boolean;
 }
 
+interface WakeLockSentinelLike {
+  released: boolean;
+  release: () => Promise<void>;
+  addEventListener?: (type: string, listener: () => void) => void;
+}
+
 interface AppContextValue {
   user: AuthUser | null;
   authLoading: boolean;
@@ -44,9 +53,16 @@ interface AppContextValue {
   logout: () => Promise<void>;
   showToast: (message: string, variant?: ToastVariant) => void;
   confirmAction: (options: ConfirmOptions) => Promise<boolean>;
+  radarAlwaysOn: boolean;
+  setRadarAlwaysOn: (enabled: boolean) => void;
+  radarGpsState: string;
+  lastHeartbeatAt: string | null;
+  wakeLockActive: boolean;
+  toggleWakeLock: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
+const RADAR_STORAGE_KEY = "ludo_radar_always_on";
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -56,6 +72,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     options: ConfirmOptions;
     resolve: (ok: boolean) => void;
   } | null>(null);
+
+  // Global Continuous Radar state (berjalan di seluruh halaman saat aplikasi terbuka)
+  const [radarAlwaysOn, setRadarAlwaysOnState] = useState<boolean>(true);
+  const [radarGpsState, setRadarGpsState] = useState<string>("Siap");
+  const [lastHeartbeatAt, setLastHeartbeatAt] = useState<string | null>(null);
+  const [wakeLockActive, setWakeLockActive] = useState<boolean>(false);
+
+  const lastSentAtRef = useRef<number>(0);
+  const latestCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
 
   const showToast = useCallback((message: string, variant: ToastVariant = "info") => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -101,16 +127,128 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const setRadarAlwaysOn = useCallback((enabled: boolean) => {
+    setRadarAlwaysOnState(enabled);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(RADAR_STORAGE_KEY, enabled ? "1" : "0");
+    }
+  }, []);
+
+  const toggleWakeLock = useCallback(async () => {
+    if (typeof navigator === "undefined" || !("wakeLock" in navigator)) {
+      showToast(
+        "Browser ini belum mendukung fitur cegah layar mati (Wake Lock).",
+        "warning"
+      );
+      return;
+    }
+
+    if (wakeLockRef.current && !wakeLockRef.current.released) {
+      await wakeLockRef.current.release();
+      wakeLockRef.current = null;
+      setWakeLockActive(false);
+      showToast("Mode jaga layar menyala dimatikan.", "info");
+      return;
+    }
+
+    try {
+      const navWithWakeLock = navigator as Navigator & {
+        wakeLock: { request: (type: "screen") => Promise<WakeLockSentinelLike> };
+      };
+      const sentinel = await navWithWakeLock.wakeLock.request("screen");
+      wakeLockRef.current = sentinel;
+      setWakeLockActive(true);
+      sentinel.addEventListener?.("release", () => {
+        setWakeLockActive(false);
+      });
+      showToast(
+        "Layar dijaga tetap menyala agar GPS terus aktif di jalan!",
+        "success"
+      );
+    } catch {
+      showToast("Gagal mengaktifkan pengunci layar tetap nyala.", "warning");
+    }
+  }, [showToast]);
+
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const saved = window.localStorage.getItem(RADAR_STORAGE_KEY);
+      if (saved === "0") {
+        setRadarAlwaysOnState(false);
+      }
+    }
     void refreshUser();
   }, [refreshUser]);
 
-  // Registrasi Service Worker PWA secara aman di browser
+  // Registrasi Service Worker PWA
   useEffect(() => {
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
   }, []);
+
+  // Pelacak Lokasi Global Lintas Halaman saat aplikasi terbuka
+  useEffect(() => {
+    if (!user || !radarAlwaysOn) {
+      setRadarGpsState(user ? "Dijeda" : "Login dulu");
+      return;
+    }
+    if (typeof window === "undefined" || !("geolocation" in navigator)) {
+      setRadarGpsState("GPS tidak didukung");
+      return;
+    }
+
+    const sendHeartbeat = async (lat: number, lng: number) => {
+      const nowMs = Date.now();
+      if (nowMs - lastSentAtRef.current < 8000) return;
+      lastSentAtRef.current = nowMs;
+      try {
+        const res = await fetch("/api/radar/heartbeat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lat, lng }),
+        });
+        if (res.ok) {
+          setLastHeartbeatAt(new Date().toISOString());
+          setRadarGpsState("Aktif");
+        }
+      } catch {
+        // Abaikan kegagalan sementara
+      }
+    };
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        latestCoordsRef.current = { lat, lng };
+        setRadarGpsState("Aktif");
+        void sendHeartbeat(lat, lng);
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setRadarGpsState("Izin GPS ditolak");
+        } else {
+          setRadarGpsState("Mencari sinyal");
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+    );
+
+    const periodicTimer = setInterval(() => {
+      if (latestCoordsRef.current) {
+        void sendHeartbeat(
+          latestCoordsRef.current.lat,
+          latestCoordsRef.current.lng
+        );
+      }
+    }, 10000);
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+      clearInterval(periodicTimer);
+    };
+  }, [user, radarAlwaysOn]);
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -121,8 +259,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       logout,
       showToast,
       confirmAction,
+      radarAlwaysOn,
+      setRadarAlwaysOn,
+      radarGpsState,
+      lastHeartbeatAt,
+      wakeLockActive,
+      toggleWakeLock,
     }),
-    [user, authLoading, refreshUser, logout, showToast, confirmAction]
+    [
+      user,
+      authLoading,
+      refreshUser,
+      logout,
+      showToast,
+      confirmAction,
+      radarAlwaysOn,
+      setRadarAlwaysOn,
+      radarGpsState,
+      lastHeartbeatAt,
+      wakeLockActive,
+      toggleWakeLock,
+    ]
   );
 
   const handleConfirmClose = (result: boolean) => {
@@ -177,7 +334,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         })}
       </div>
 
-      {/* Custom Confirm Modal (Pengganti confirm() bawaan browser) */}
+      {/* Custom Confirm Modal */}
       {confirmState && (
         <div
           role="dialog"
