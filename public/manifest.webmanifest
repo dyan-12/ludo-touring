@@ -1,0 +1,24 @@
+{
+  "name": "Ludo Touring — Komunitas Motor",
+  "short_name": "Ludo Touring",
+  "description": "Manajemen perjalanan touring komunitas motor: jadwal rombongan, live radar GPS, SOS darurat, dan patungan biaya.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#09090B",
+  "theme_color": "#09090B",
+  "icons": [
+    {
+      "src": "/icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

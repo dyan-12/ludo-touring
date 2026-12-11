@@ -1,0 +1,145 @@
+# PRD: Ludo Touring — Manajemen Perjalanan Touring Komunitas Motor
+
+---
+
+## ZONA ATAS: SPESIFIKASI KEBUTUHAN PRODUK (BLUEPRINT AWAL)
+
+### 1. Nama Projek & Problem Statement
+- **Nama Aplikasi:** **Ludo Touring**
+- **Domain Produksi:** `https://ludo-touring.vercel.app`
+- **Problem Statement:**
+  Saat touring motor berkelompok, rombongan sering terpecah di jalan, kehilangan koordinasi posisi real-time (terutama antara *Voorijder*, rombongan tengah, dan *Sweeper*), lambat merespons anggota yang mengalami kendala darurat (ban bocor, mogok, habis bensin, atau medis), serta kerepotan mencatat dan membagi biaya patungan (bensin, makan, penginapan, tol/tiket) secara transparan di akhir perjalanan.
+  **Ludo Touring** hadir sebagai aplikasi web **PWA / Mobile-First** yang ringan, cepat diakses dari HP di perjalanan, terhubung langsung ke database cloud **Neon PostgreSQL**, dan di-host di **Vercel**.
+
+### 2. Peran Pengguna (User Roles)
+1. **Pembuat Acara (Event Creator / Admin Rombongan):**
+   - Membuat jadwal touring baru, mengubah status perjalanan (`upcoming`, `ongoing`, `completed`), dan mengatur peran setiap anggota yang bergabung (`Road Captain`, `Voorijder`, `Sweeper`, `Safety Officer`, `Member`).
+2. **Anggota Rombongan (Tour Participant):**
+   - Mendaftar/masuk akun, melihat daftar touring, bergabung ke rombongan, membagikan posisi GPS berkala pada **Live Radar**, mengirim dan mematikan **SOS Darurat** miliknya sendiri, mencatat pengeluaran patungan, serta membagikan rekap patungan dan titik SOS ke grup **WhatsApp**.
+
+### 3. Arsitektur & Lingkungan Kerja
+- **Pola Arsitektur:** **Modular Full-Stack Next.js (App Router)** — Frontend UI (React Client/Server Components) dan Backend API Route Handlers berada dalam satu repositori terstruktur agar ringkas di-deploy ke Vercel namun tetap terpisah rapi per domain (`auth`, `tours`, `participants`, `radar`, `expenses`).
+- **Frontend & PWA:** Next.js (App Router) + TypeScript, Tailwind CSS (Dark Mode sporty aksen oranye `#F97316` & merah `#EF4444`), Lucide Icons (SVG konsisten), Web App Manifest (`/manifest.webmanifest` + ikon PWA) agar dapat di-install ke layar utama HP.
+- **Peta Interaktif:** Leaflet.js + OpenStreetMap tiles dimuat dengan `next/dynamic(..., { ssr: false })` agar bebas error `window is not defined` saat build SSR di Vercel.
+- **Backend & Database:** Next.js Route Handlers (`/api/*`) + **Neon Serverless PostgreSQL** (`@neondatabase/serverless`) + **Drizzle ORM** (`drizzle-orm` & `drizzle-kit`).
+- **Autentikasi:** Sistem sesi ringan berbasis **NextAuth.js (Auth.js v4 / Credentials Provider)** atau JWT cookie terenkripsi HTTP-only (`NEXTAUTH_SECRET` + `bcryptjs`) menggunakan Email & Password, lengkap dengan form Daftar Akun (Nama, Email, Password, Jenis Motor, No. HP). Siap jalan di Vercel cukup dengan `DATABASE_URL`, `NEXTAUTH_URL`, dan `NEXTAUTH_SECRET`.
+
+### 4. Alur Kerja Aplikasi (User Flow)
+1. **Akses & Masuk (`/login` & `/register`):**
+   - Pengguna baru mendaftar dengan mengisi Nama, Email, Password, Jenis Motor (mis. NMAX 155, ADV 160, CBR250RR), dan No. HP.
+   - Pengguna lama login dengan Email + Password; sesi disimpan aman di cookie HTTP-only.
+2. **Beranda & Jadwal Touring (`/`):**
+   - Menampilkan ringkasan metrik rombongan dalam grid 2–3 kolom, filter status (`Semua`, `Mendatang`, `Berjalan`, `Selesai`), pencarian backend (*search + pagination*), serta daftar kartu jadwal touring (judul, kode touring, tanggal, titik kumpul, tujuan, jarak km, jumlah peserta).
+   - Tombol **"Buat Jadwal"** membuka modal/halaman form pembuatan touring baru (pembuat otomatis bergabung sebagai `Road Captain`).
+   - Tombol **"Gabung Rombongan"** mendaftarkan pengguna aktif ke tabel `tour_participants` dengan peran awal `Member`.
+3. **Detail Touring & Manajemen Rombongan (`/tours/[id]` — Tab Rombongan):**
+   - Menampilkan info rute, status perjalanan (bisa diubah Pembuat Acara), dan daftar lengkap peserta beserta *badge* peran (`Road Captain`, `Voorijder`, `Sweeper`, `Safety Officer`, `Member`) dan jenis motor.
+   - Pembuat Acara memiliki dropdown untuk mengubah peran peserta secara instan dengan *Optimistic UI* + sinkronisasi database.
+4. **Live Radar & Tombol Darurat SOS (`/tours/[id]` — Tab Live Radar):**
+   - Peta Leaflet menampilkan marker seluruh peserta yang memiliki koordinat GPS. Marker berstatus **SOS** berdenyut merah mencolok lengkap dengan popup jenis kendala, jenis motor, waktu update terakhir, dan tombol **"Bagikan Lokasi SOS ke WhatsApp"**.
+   - Saat layar peta dibuka, *browser geolocation* aktif mengirim koordinat pengguna ke server setiap **5 detik** (dilengkapi indikator status GPS & tombol jeda/refresh manual).
+   - Tombol **"SOS / Darurat"** membuka modal pilihan cepat kendala (**Ban Bocor**, **Mogok**, **Habis Bensin**, **Medis** + catatan opsional), langsung mengambil koordinat GPS terkini, menyimpan `is_sos = true` ke Neon, memicu banner peringatan SOS bagi seluruh peserta, dan menyediakan tombol kirim darurat ke grup WhatsApp. Pelapor dapat menekan **"Kendala Selesai / Matikan SOS"** untuk mengembalikan status normal.
+5. **Patungan & Log Biaya (`/tours/[id]` — Tab Patungan):**
+   - Setiap anggota rombongan dapat mencatat pengeluaran (`title`, `amount`, `paid_by` otomatis atau pilih pembayar).
+   - Sistem menghitung otomatis: **Total Pengeluaran**, **Rata-rata Patungan per Peserta** (`Total / Jumlah Peserta`), saldo masing-masing peserta (lebih bayar / kurang bayar), dan daftar rekomendasi transfer (*settlement* siapa bayar berapa ke siapa).
+   - Tombol **"Kirim Rekap ke WhatsApp"** menyusun pesan teks rapi berisi daftar pengeluaran, total biaya, patungan per orang, dan rincian transfer, lalu membuka `https://wa.me/?text=...` (atau salin clipboard).
+
+### 5. Desain Basis Data (PostgreSQL / Neon — Drizzle ORM)
+
+| Tabel | Kolom | Tipe Data | Keterangan & Contoh Isi |
+| :--- | :--- | :--- | :--- |
+| **`users`** | `id` | `serial` PK | `1` |
+| | `name` | `text` NOT NULL | `"Raka Pratama"` |
+| | `email` | `text` UNIQUE NOT NULL | `"raka@ludotouring.id"` |
+| | `password_hash` | `text` NOT NULL | Hash bcrypt password user |
+| | `motor_type` | `text` NOT NULL | `"Yamaha XMAX 250"` |
+| | `phone` | `text` NOT NULL | `"081234567890"` |
+| | `created_at` | `timestamp` DEFAULT NOW | `2026-12-11T05:00:00Z` |
+| **`tours`** | `id` | `serial` PK | `1` |
+| | `tour_code` | `text` UNIQUE NOT NULL | `"LT-202612-001"` (Auto-generated backend MAX+1) |
+| | `title` | `text` NOT NULL | `"Sunmori Lembang - Ciater"` |
+| | `date` | `timestamp` NOT NULL | `2026-12-15T06:00:00Z` |
+| | `meeting_point` | `text` NOT NULL | `"SPBU Shell Pasteur"` |
+| | `destination` | `text` NOT NULL | `"Pemandian Air Panas Ciater"` |
+| | `distance_km` | `integer` NOT NULL | `68` |
+| | `status` | `text` NOT NULL | `"upcoming"` / `"ongoing"` / `"completed"` |
+| | `created_by` | `integer` FK -> `users.id` | `1` |
+| | `created_at` | `timestamp` DEFAULT NOW | `2026-12-11T05:10:00Z` |
+| **`tour_participants`** | `id` | `serial` PK | `1` |
+| | `tour_id` | `integer` FK -> `tours.id` | `1` |
+| | `user_id` | `integer` FK -> `users.id` | `1` |
+| | `role` | `text` NOT NULL | `"Road Captain"`, `"Voorijder"`, `"Sweeper"`, `"Safety Officer"`, `"Member"` |
+| | `lat` | `doublePrecision` NULL | `-6.89148` |
+| | `lng` | `doublePrecision` NULL | `107.61066` |
+| | `is_sos` | `boolean` DEFAULT false | `false` / `true` |
+| | `sos_message` | `text` NULL | `"Ban Bocor - Butuh tambal tubeless"` |
+| | `updated_at` | `timestamp` DEFAULT NOW | `2026-12-11T06:15:00Z` |
+| **`expenses`** | `id` | `serial` PK | `1` |
+| | `tour_id` | `integer` FK -> `tours.id` | `1` |
+| | `title` | `text` NOT NULL | `"Kopi & Sarapan Rombongan"` |
+| | `amount` | `integer` NOT NULL | `240000` (IDR bulat) |
+| | `paid_by` | `integer` FK -> `users.id` | `1` |
+| | `created_at` | `timestamp` DEFAULT NOW | `2026-12-11T08:30:00Z` |
+
+*(Catatan: Unique index pada `(tour_id, user_id)` di `tour_participants` mencegah 1 user bergabung ganda ke touring yang sama.)*
+
+### 6. Aturan Validasi & Logika Khusus
+- **Penomoran Sekuensial Otomatis:** `tour_code` dibuat otomatis di backend dengan format `LT-YYYYMM-XXX` menggunakan query `MAX` periode bulan berjalan dalam transaksi database agar anti-duplikasi.
+- **Pencarian & Pagination Backend:** Daftar touring pada `GET /api/tours` menjalankan filter `status`, pencarian kata kunci (`title`, `meeting_point`, `destination`, `tour_code`), serta `limit` & `offset` murni di PostgreSQL.
+- **Otorisasi Aksi:**
+  - Ubah peran peserta & ubah status touring (`PATCH /api/tours/[id]` dan `PATCH /api/tours/[id]/participants/[participantId]`): hanya diizinkan jika `session.user.id === tour.created_by`.
+  - Update lokasi GPS (`PATCH /api/tours/[id]/radar`) & SOS: hanya peserta yang tergabung di `tour_id` tersebut; mematikan status SOS hanya oleh pemilik baris `user_id` terkait.
+  - Tambah/hapus pengeluaran (`POST/DELETE /api/tours/[id]/expenses`): setiap peserta yang sudah bergabung di `tour_id` dapat mencatat pengeluaran; penghapusan diizinkan untuk pencatat/pembayar atau pembuat acara.
+- **Anti-Bug UI & Caching:**
+  - Seluruh form memakai `e.preventDefault()`, tombol disable saat loading dengan pemulihan otomatis di blok `try/catch/finally` (anti-deadlock), konfirmasi memakai modal kustom (tanpa `alert`/`confirm` bawaan browser), dan cache memori sisi klien di-invalidate otomatis setiap kali terjadi mutasi data.
+- **Kesiapan Build & Deploy Vercel:**
+  - Komponen peta menggunakan `dynamic(() => import(...), { ssr: false })`.
+  - Disediakan `.env.example`, konfigurasi bersih `next.config.mjs`, script `db:push` & `db:generate` pada `package.json`, dan panduan lengkap Neon + GitHub + Vercel di `README.md`.
+
+### 7. Rencana Antarmuka (Halaman & Komponen)
+1. **Header & Navigasi Pintar Mobile-First:**
+   - Top header ringkas dengan logo vektor **Ludo Touring**, badge status koneksi, tombol profil/logout, dan menu navigasi bawah (*bottom tab bar*) di layar HP + menu overflow ("Lainnya") jika diperlukan.
+2. **Halaman Auth (`/login`, `/register`):**
+   - Form bersih Dark Mode dengan validasi input, toggle tampilkan password, dan feedback toast/inline error.
+3. **Halaman Beranda (`/`)**:
+   - Grid 3 kolom metrik ringkas (`Total Touring`, `Touring Aktif/Mendatang`, `Rombongan Diikuti`).
+   - Filter status, kotak pencarian backend, tombol **"Buat Jadwal"**, tombol **"Refresh Data"**, dan daftar kartu touring responsif.
+4. **Halaman Detail Touring (`/tours/[id]`)**:
+   - Ringkasan rute (Kode, Tanggal, Titik Kumpul, Tujuan, Jarak km, Status, Tombol Gabung / Keluar).
+   - **3 Tab Utama:**
+     - **Tab 1 — Rombongan:** Daftar peserta, badge role berwarna sporty, dropdown ubah peran (khusus Pembuat Acara).
+     - **Tab 2 — Live Radar & SOS:** Banner peringatan SOS aktif (jika ada anggota darurat), peta Leaflet full-bleed responsif, panel kontrol GPS (status auto-update 5 detik, jeda/lanjut, refresh), tombol merah besar **"SOS / DARURAT"** + modal pilihan kendala + tombol kirim ke WhatsApp.
+     - **Tab 3 — Patungan & Biaya:** Grid metrik biaya (Total, Rata-rata/Orang, Jumlah Item), form tambah pengeluaran cepat, tabel fluid rincian biaya, panel ringkasan saldo & *settlement* ("Siapa bayar siapa"), serta tombol **"Bagikan Rekap ke WhatsApp"**.
+
+### 8. Kriteria Pengujian (User Acceptance Checklist)
+- [ ] Daftar akun baru (Nama, Email, Password, Jenis Motor, No. HP) dan login berhasil lalu sesi bertahan saat refresh halaman.
+- [ ] Membuat jadwal touring baru menghasilkan kode `LT-YYYYMM-XXX` otomatis dan pembuat otomatis menjadi `Road Captain`.
+- [ ] Akun kedua dapat bergabung ke rombongan sebagai `Member`, lalu Pembuat Acara dapat mengubah perannya menjadi `Voorijder` atau `Sweeper`.
+- [ ] Tab Live Radar merender peta OpenStreetMap tanpa error SSR, mengirim koordinat GPS otomatis setiap 5 detik saat izin lokasi diberikan, dan menampilkan posisi anggota di peta.
+- [ ] Menekan tombol **SOS / Darurat** (mis. `Ban Bocor`) menandai marker berdenyut merah, memunculkan banner alert, menyiapkan link WhatsApp dengan koordinat Google Maps, dan dapat dimatikan kembali oleh pelapor.
+- [ ] Menambah biaya patungan di tab Patungan langsung menghitung ulang total biaya, pembagian rata per peserta, rekomendasi transfer, serta menghasilkan pesan WhatsApp yang rapi.
+- [ ] `npm run lint`, `npx tsc --noEmit`, dan `npm run build` berjalan sukses tanpa error untuk kesiapan deploy Vercel.
+
+---
+
+## ZONA BAWAH: MASTER CONTEXT & LOGIKA SISTEM TERKINI (LIVING CONTEXT)
+
+### Status Arsitektur & Lingkungan Aktif
+- **Status Projek:** Implementasi penuh selesai (Next.js 14 App Router + TypeScript + Tailwind Dark Mode + Drizzle ORM + Neon Serverless + Leaflet `ssr: false` + PWA).
+- **Stack Terpilih:** Next.js App Router (TypeScript), Tailwind CSS + Lucide React, Leaflet + OpenStreetMap (`ssr: false`), Drizzle ORM + `@neondatabase/serverless`, Autentikasi Email + Password berbasis JWT cookie HTTP-only (`jose` + `bcryptjs` dengan `NEXTAUTH_SECRET`).
+- **Target Produksi:** `https://ludo-touring.vercel.app` (PWA / Mobile-First Dark Mode oranye-merah).
+
+### Skema Kolom Database Terkini
+- `users`: `id`, `name`, `email`, `password_hash`, `motor_type`, `phone`, `created_at`
+- `tours`: `id`, `tour_code`, `title`, `date`, `meeting_point`, `destination`, `distance_km`, `status`, `created_by`, `created_at`
+- `tour_participants`: `id`, `tour_id`, `user_id`, `role`, `lat`, `lng`, `is_sos`, `sos_message`, `updated_at`
+- `expenses`: `id`, `tour_id`, `title`, `amount`, `paid_by`, `created_at`
+
+### Logika Bisnis & Formula Hitung Terkini
+- **Pembagian Patungan:** `patunganPerOrang = Math.ceil(totalPengeluaran / jumlahPeserta)` (dengan rincian saldo `selisih = totalDibayarUser - patunganPerOrang` dan algoritma *greedy settlement* untuk meminimalkan jumlah transaksi transfer).
+- **Sinkronisasi Live Radar:** Interval *polling* dan pengiriman koordinat `navigator.geolocation` setiap `5000 ms` saat tab Live Radar aktif dan sakelar radar menyala; aksi SOS langsung memaksa pembacaan koordinat terbaru lalu mengirim `is_sos = true` dan `sos_message`.
+- **Hak Akses:** Hanya Pembuat Acara (`tours.created_by`) yang dapat mengubah `role` peserta dan `status` touring. Setiap peserta rombongan dapat menambah pengeluaran dan menonaktifkan `is_sos` miliknya sendiri.
+
+### Log Pembaruan Resmi
+- `2026-12-11`: Inisialisasi `ZettBOT.md` dan penyusunan blueprint awal `prd.md` setelah sesi wawancara produk selesai.
+- `2026-12-11`: Pembangunan penuh aplikasi **Ludo Touring** (skema Drizzle Neon, API auth/tours/radar/expenses, UI Dark Mode PWA, Leaflet Live Radar 5 detik, SOS Darurat + WhatsApp, dan Patungan + Settlement).

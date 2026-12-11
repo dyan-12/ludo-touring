@@ -1,0 +1,119 @@
+import bcrypt from "bcryptjs";
+import { eq } from "drizzle-orm";
+import { SignJWT, jwtVerify } from "jose";
+import { cookies } from "next/headers";
+import { getDb } from "@/db";
+import { users } from "@/db/schema";
+
+export const SESSION_COOKIE_NAME = "ludo_touring_session";
+const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 14; // 14 hari
+
+export interface SessionPayload {
+  userId: number;
+  email: string;
+  name: string;
+}
+
+export interface SafeUser {
+  id: number;
+  name: string;
+  email: string;
+  motor_type: string;
+  phone: string;
+  created_at: Date;
+}
+
+function getJwtSecret(): Uint8Array {
+  const secret = process.env.NEXTAUTH_SECRET || process.env.AUTH_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("NEXTAUTH_SECRET wajib diisi pada environment produksi.");
+    }
+    return new TextEncoder().encode("ludo-touring-local-dev-secret-key-min-32");
+  }
+  return new TextEncoder().encode(secret);
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  return bcrypt.hash(password, 10);
+}
+
+export async function verifyPassword(
+  password: string,
+  hash: string
+): Promise<boolean> {
+  return bcrypt.compare(password, hash);
+}
+
+export async function signSessionToken(payload: SessionPayload): Promise<string> {
+  return new SignJWT({
+    userId: payload.userId,
+    email: payload.email,
+    name: payload.name,
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime(`${SESSION_MAX_AGE_SECONDS}s`)
+    .sign(getJwtSecret());
+}
+
+export async function verifySessionToken(
+  token: string
+): Promise<SessionPayload | null> {
+  try {
+    const { payload } = await jwtVerify(token, getJwtSecret());
+    const userId = Number(payload.userId);
+    if (!Number.isInteger(userId) || userId <= 0) return null;
+    return {
+      userId,
+      email: String(payload.email ?? ""),
+      name: String(payload.name ?? ""),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function setSessionCookie(token: string) {
+  cookies().set(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: SESSION_MAX_AGE_SECONDS,
+  });
+}
+
+export function clearSessionCookie() {
+  cookies().set(SESSION_COOKIE_NAME, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 0,
+  });
+}
+
+export async function getCurrentUser(): Promise<SafeUser | null> {
+  const token = cookies().get(SESSION_COOKIE_NAME)?.value;
+  if (!token) return null;
+
+  const session = await verifySessionToken(token);
+  if (!session) return null;
+
+  const db = getDb();
+  const [user] = await db
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      motor_type: users.motor_type,
+      phone: users.phone,
+      created_at: users.created_at,
+    })
+    .from(users)
+    .where(eq(users.id, session.userId))
+    .limit(1);
+
+  return user ?? null;
+}

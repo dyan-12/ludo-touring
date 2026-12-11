@@ -1,0 +1,75 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  background-color: #09090b;
+  color: #fafafa;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Custom scrollbar halus untuk Dark Mode */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #111115;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #272732;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3f3f4e;
+}
+
+/* Animasi SOS Pulse untuk Marker Leaflet & Banner */
+@keyframes sos-ring {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.9;
+  }
+  70% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+.ludo-sos-ring {
+  animation: sos-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+/* Penyesuaian Leaflet dark mode popups */
+.leaflet-container {
+  background: #0d0e12;
+  font-family: inherit;
+}
+
+.ludo-dark-popup .leaflet-popup-content-wrapper,
+.ludo-dark-popup .leaflet-popup-tip {
+  background: #16161c;
+  color: #fafafa;
+  border: 1px solid #272732;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6);
+}
+
+.ludo-dark-popup .leaflet-popup-close-button {
+  color: #a1a1aa;
+}
+
+.ludo-dark-popup .leaflet-popup-close-button:hover {
+  color: #f97316;
+}
