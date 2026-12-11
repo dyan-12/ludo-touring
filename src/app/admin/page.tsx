@@ -99,6 +99,7 @@ export default function AdminDashboardPage() {
   const [editPhone, setEditPhone] = useState("");
   const [editMotor, setEditMotor] = useState("");
   const [editRole, setEditRole] = useState<"member" | "admin">("member");
+  const [editPassword, setEditPassword] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
   const loadOverview = useCallback(async (q = "", silent = false) => {
@@ -142,25 +143,44 @@ export default function AdminDashboardPage() {
     setEditPhone(member.phone);
     setEditMotor(member.motor_type);
     setEditRole(member.role === "admin" ? "admin" : "member");
+    setEditPassword("");
   };
 
   const handleSaveEdit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!editTarget || savingEdit) return;
 
+    if (editPassword.length > 0 && editPassword.length < 6) {
+      showToast("Password baru minimal 6 karakter (atau kosongkan jika tidak diubah).", "warning");
+      return;
+    }
+
     setSavingEdit(true);
     try {
+      const payload: {
+        name: string;
+        username: string;
+        email: string;
+        phone: string;
+        motor_type: string;
+        role: "member" | "admin";
+        new_password?: string;
+      } = {
+        name: editName.trim(),
+        username: editUsername.trim().toLowerCase(),
+        email: editEmail.trim(),
+        phone: editPhone.trim(),
+        motor_type: editMotor.trim(),
+        role: editRole,
+      };
+      if (editPassword.length > 0) {
+        payload.new_password = editPassword;
+      }
+
       const res = await fetch(`/api/admin/members/${editTarget.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: editName.trim(),
-          username: editUsername.trim().toLowerCase(),
-          email: editEmail.trim(),
-          phone: editPhone.trim(),
-          motor_type: editMotor.trim(),
-          role: editRole,
-        }),
+        body: JSON.stringify(payload),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -911,21 +931,36 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-zinc-300">
-                  Role Akun
-                </label>
-                <select
-                  value={editRole}
-                  disabled={editTarget.id === user.id}
-                  onChange={(e) =>
-                    setEditRole(e.target.value === "admin" ? "admin" : "member")
-                  }
-                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none disabled:opacity-50"
-                >
-                  <option value="member">Member</option>
-                  <option value="admin">Admin</option>
-                </select>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                    Role Akun
+                  </label>
+                  <select
+                    value={editRole}
+                    disabled={editTarget.id === user.id}
+                    onChange={(e) =>
+                      setEditRole(e.target.value === "admin" ? "admin" : "member")
+                    }
+                    className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none disabled:opacity-50"
+                  >
+                    <option value="member">Member</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                    Password Baru (Opsional)
+                  </label>
+                  <input
+                    type="password"
+                    minLength={6}
+                    value={editPassword}
+                    onChange={(e) => setEditPassword(e.target.value)}
+                    placeholder="Kosongkan jika tetap"
+                    className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
               </div>
             </div>
 
