@@ -70,6 +70,7 @@ export async function POST(req: Request) {
         motor_type: user.motor_type,
         phone: user.phone,
         role: user.role,
+        tracking_token: user.tracking_token,
         created_at: user.created_at,
       },
     });

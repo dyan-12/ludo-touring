@@ -1,22 +1,19 @@
-import { and, eq, inArray, or } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { tourParticipants, tours, users } from "@/db/schema";
+import { users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { parseCoordinate } from "@/lib/validators";
+import { recordUserRadarLocation } from "@/lib/radarSync";
+import { cleanText, parseCoordinate } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Endpoint global untuk memperbarui koordinat GPS & status online user ke seluruh jadwal touring aktif.
+ * Endpoint global untuk memperbarui koordinat GPS & status online user.
+ * Mendukung cookie sesi web maupun `tracking_token` dari Android Capacitor Background Geolocation.
  */
 export async function POST(req: Request) {
   try {
-    const currentUser = await getCurrentUser();
-    if (!currentUser) {
-      return NextResponse.json({ ok: false, updated: 0 }, { status: 401 });
-    }
-
     const body = await req.json();
     const lat = parseCoordinate(body?.lat, -90, 90);
     const lng = parseCoordinate(body?.lng, -180, 180);
@@ -29,47 +26,41 @@ export async function POST(req: Request) {
       );
     }
 
-    const now = new Date();
-    const db = getDb();
-
-    await db
-      .update(users)
-      .set(
-        mapOpen
-          ? { last_seen_at: now, last_map_at: now }
-          : { last_seen_at: now }
-      )
-      .where(eq(users.id, currentUser.id));
-
-    const activeTours = await db
-      .select({ id: tours.id })
-      .from(tours)
-      .where(or(eq(tours.status, "ongoing"), eq(tours.status, "upcoming")));
-
-    const activeTourIds = activeTours.map((t) => t.id);
-    if (activeTourIds.length === 0) {
-      return NextResponse.json({ ok: true, updated: 0 });
+    let userId: number | null = null;
+    const currentUser = await getCurrentUser();
+    if (currentUser) {
+      userId = currentUser.id;
+    } else {
+      const token = cleanText(
+        body?.tracking_token ?? req.headers.get("x-tracking-token") ?? "",
+        64
+      );
+      if (token) {
+        const db = getDb();
+        const [found] = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.tracking_token, token))
+          .limit(1);
+        if (found) userId = found.id;
+      }
     }
 
-    const updatedRows = await db
-      .update(tourParticipants)
-      .set({
-        lat,
-        lng,
-        updated_at: now,
-      })
-      .where(
-        and(
-          eq(tourParticipants.user_id, currentUser.id),
-          inArray(tourParticipants.tour_id, activeTourIds)
-        )
-      )
-      .returning({ id: tourParticipants.id });
+    if (!userId) {
+      return NextResponse.json({ ok: false, updated: 0 }, { status: 401 });
+    }
+
+    const result = await recordUserRadarLocation({
+      userId,
+      lat,
+      lng,
+      mapOpen,
+    });
 
     return NextResponse.json({
       ok: true,
-      updated: updatedRows.length,
-      synced_at: now.toISOString(),
+      updated: result.updated,
+      synced_at: result.syncedAt,
     });
   } catch (error) {
     console.error("POST /api/radar/heartbeat error:", error);

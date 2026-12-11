@@ -2,9 +2,22 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { Bike, Lock, Radio, Save, Shield, Smartphone, User } from "lucide-react";
+import {
+  Bike,
+  Check,
+  Copy,
+  Download,
+  Lock,
+  Radio,
+  RefreshCw,
+  Save,
+  Shield,
+  Smartphone,
+  User,
+} from "lucide-react";
 import { useApp } from "@/components/ToastProvider";
 import { invalidateCacheByPrefix } from "@/lib/cache";
+import { isCapacitorAndroid } from "@/lib/capacitorRadar";
 import { formatRelativeTime } from "@/lib/constants";
 
 export default function ProfilePage() {
@@ -26,6 +39,15 @@ export default function ProfilePage() {
   const [motorType, setMotorType] = useState("");
   const [phone, setPhone] = useState("");
   const [saving, setSaving] = useState(false);
+  const [regeneratingToken, setRegeneratingToken] = useState(false);
+  const [copiedType, setCopiedType] = useState<"owntracks" | "traccar" | null>(
+    null
+  );
+  const [isNativeAndroid, setIsNativeAndroid] = useState(false);
+
+  useEffect(() => {
+    setIsNativeAndroid(isCapacitorAndroid());
+  }, []);
 
   useEffect(() => {
     if (user) {
@@ -263,11 +285,195 @@ export default function ProfilePage() {
         <div className="mt-4 flex items-start gap-2 rounded-xl border border-zinc-800 bg-obsidian-950/70 p-3 text-[11px] text-zinc-400">
           <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
           <span>
-            <strong>Catatan Browser/PWA:</strong> Demi privasi Android & iOS,
-            browser web hanya dapat membaca GPS selama aplikasi/tab masih dibuka
-            (tidak ditutup paksa). Gunakan tombol <em>Jaga Layar Tetap Menyala</em>{" "}
-            saat konvoi di jalan.
+            <strong>Catatan Browser:</strong> Jika memakai browser biasa, GPS
+            berjalan selama tab terbuka. Untuk berjalan saat layar mati &
+            aplikasi ditutup, gunakan <strong>APK Android</strong> atau{" "}
+            <strong>OwnTracks/Traccar iPhone</strong> di bawah ini.
           </span>
+        </div>
+      </div>
+
+      {/* Mode Background 24/7 (Layar Mati & App Ditutup) */}
+      <div
+        id="background-radar"
+        className="rounded-3xl border border-orange-500/30 bg-obsidian-900 p-6 shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-white">
+              GPS Tetap Jalan Saat Layar Mati
+            </h2>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Pilih sesuai HP Anda (Android APK Native atau iPhone OwnTracks/Traccar)
+            </p>
+          </div>
+          {isNativeAndroid && (
+            <span className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+              APK Aktif
+            </span>
+          )}
+        </div>
+
+        {/* Android Section (Opsi 1: Capacitor APK) */}
+        <div className="mt-4 rounded-2xl border border-zinc-800 bg-obsidian-950 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-400">
+                1. Pengguna Android (APK Resmi)
+              </p>
+              <p className="mt-1 text-xs text-zinc-300">
+                {isNativeAndroid
+                  ? "Anda sedang membuka aplikasi Android Ludo Touring. Background GPS aktif otomatis meski layar mati."
+                  : "Pasang file APK Ludo Touring agar GPS terus mengirim lokasi meski layar dikunci atau aplikasi ditutup."}
+              </p>
+            </div>
+            {!isNativeAndroid && (
+              <a
+                href="https://github.com/dyan-12/ludo-touring/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-emerald-500"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Unduh APK Android
+              </a>
+            )}
+          </div>
+          <ol className="mt-2.5 list-inside list-decimal space-y-1 text-[11px] text-zinc-400">
+            <li>Unduh &amp; install file <code className="text-zinc-200">ludo-touring.apk</code> dari tautan di atas.</li>
+            <li>Login ke akun Anda, lalu saat izin lokasi muncul pilih <strong>&ldquo;Izinkan sepanjang waktu&rdquo;</strong>.</li>
+            <li>Notifikasi <em>Ludo Touring Radar Aktif</em> akan menjaga GPS tetap menyala di saku jaket.</li>
+          </ol>
+        </div>
+
+        {/* iPhone Section (Opsi 2: OwnTracks / Traccar Client) */}
+        <div className="mt-3 rounded-2xl border border-zinc-800 bg-obsidian-950 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-orange-400">
+                2. Pengguna iPhone (OwnTracks / Traccar)
+              </p>
+              <p className="mt-1 text-xs text-zinc-300">
+                Sambungkan aplikasi gratis OwnTracks / Traccar dari App Store ke
+                link pribadi Anda di bawah ini:
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={regeneratingToken}
+              onClick={async () => {
+                if (regeneratingToken) return;
+                setRegeneratingToken(true);
+                try {
+                  const res = await fetch("/api/profile/tracking-token", {
+                    method: "POST",
+                  });
+                  const json = await res.json();
+                  if (res.ok && json.tracking_token) {
+                    setUser((prev) =>
+                      prev
+                        ? { ...prev, tracking_token: json.tracking_token }
+                        : prev
+                    );
+                    showToast("Token radar iPhone berhasil diperbarui!", "success");
+                  }
+                } catch {
+                  showToast("Gagal memperbarui token.", "error");
+                } finally {
+                  setRegeneratingToken(false);
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-800 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-orange-500/50 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${regeneratingToken ? "animate-spin" : ""}`}
+              />
+              Ganti Token
+            </button>
+          </div>
+
+          {user.tracking_token ? (
+            <div className="mt-3 space-y-2.5">
+              {/* OwnTracks HTTP URL + .otrc download */}
+              <div className="rounded-xl border border-zinc-800 bg-obsidian-900 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-zinc-200">
+                    Link OwnTracks (Disarankan)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const url = `${window.location.origin}/api/radar/owntracks/${user.tracking_token}`;
+                        await navigator.clipboard.writeText(url);
+                        setCopiedType("owntracks");
+                        showToast("Link OwnTracks disalin!", "success");
+                        setTimeout(() => setCopiedType(null), 2000);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-950 px-2.5 py-1 text-[11px] font-semibold text-zinc-200"
+                    >
+                      {copiedType === "owntracks" ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      Salin URL
+                    </button>
+                    <a
+                      href="/api/radar/owntracks/config"
+                      className="inline-flex items-center gap-1 rounded-lg bg-orange-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-orange-500"
+                    >
+                      <Download className="h-3 w-3" />
+                      Unduh .otrc
+                    </a>
+                  </div>
+                </div>
+                <p className="mt-1.5 break-all font-mono text-[10px] text-orange-300">
+                  https://ludo-touring.vercel.app/api/radar/owntracks/{user.tracking_token}
+                </p>
+              </div>
+
+              {/* Traccar Client URL */}
+              <div className="rounded-xl border border-zinc-800 bg-obsidian-900 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-zinc-200">
+                    Alternatif: Server URL Traccar Client
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const url = `${window.location.origin}/api/radar/traccar/${user.tracking_token}`;
+                      await navigator.clipboard.writeText(url);
+                      setCopiedType("traccar");
+                      showToast("URL Traccar Client disalin!", "success");
+                      setTimeout(() => setCopiedType(null), 2000);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-950 px-2.5 py-1 text-[11px] font-semibold text-zinc-200"
+                  >
+                    {copiedType === "traccar" ? (
+                      <Check className="h-3 w-3 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    Salin URL
+                  </button>
+                </div>
+                <p className="mt-1.5 break-all font-mono text-[10px] text-zinc-400">
+                  https://ludo-touring.vercel.app/api/radar/traccar/{user.tracking_token}
+                </p>
+              </div>
+
+              <ol className="list-inside list-decimal space-y-1 text-[11px] text-zinc-400">
+                <li>Install <strong>OwnTracks</strong> (atau <strong>Traccar Client</strong>) dari App Store di iPhone.</li>
+                <li>Tekan <strong>Unduh .otrc</strong> lalu buka file-nya di OwnTracks (atau pilih Mode <strong>HTTP</strong> &amp; tempel URL di atas).</li>
+                <li>Di Pengaturan iPhone &rarr; Privasi &rarr; Lokasi &rarr; OwnTracks, pilih <strong>&ldquo;Selalu&rdquo; (Always)</strong>.</li>
+              </ol>
+            </div>
+          ) : (
+            <p className="mt-2 text-xs text-zinc-400">
+              Muat ulang halaman untuk menampilkan token radar Anda.
+            </p>
+          )}
         </div>
       </div>
     </div>

@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import { eq } from "drizzle-orm";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
@@ -23,7 +24,12 @@ export interface SafeUser {
   motor_type: string;
   phone: string;
   role: string;
+  tracking_token?: string | null;
   created_at: Date;
+}
+
+export function generateTrackingToken(): string {
+  return crypto.randomBytes(12).toString("hex");
 }
 
 function getJwtSecret(): Uint8Array {
@@ -116,11 +122,21 @@ export async function getCurrentUser(): Promise<SafeUser | null> {
       motor_type: users.motor_type,
       phone: users.phone,
       role: users.role,
+      tracking_token: users.tracking_token,
       created_at: users.created_at,
     })
     .from(users)
     .where(eq(users.id, session.userId))
     .limit(1);
+
+  if (user && !user.tracking_token) {
+    const freshToken = generateTrackingToken();
+    await db
+      .update(users)
+      .set({ tracking_token: freshToken })
+      .where(eq(users.id, user.id));
+    return { ...user, tracking_token: freshToken };
+  }
 
   return user ?? null;
 }

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -457,6 +458,20 @@ export function LiveRadarTab({
         <span className="inline-flex items-center gap-1.5 text-red-300">
           <span className="h-3 w-3 rounded-full bg-red-600" /> SOS Darurat
         </span>
+      </div>
+
+      {/* Info Mode Background Layar Mati */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-orange-500/30 bg-obsidian-900/90 px-4 py-3 text-xs">
+        <span className="text-zinc-300">
+          Mau GPS tetap aktif saat layar HP mati atau aplikasi ditutup? Gunakan{" "}
+          <strong>APK Android</strong> atau <strong>OwnTracks iPhone</strong>.
+        </span>
+        <Link
+          href="/profile#background-radar"
+          className="rounded-xl bg-orange-500/15 px-3 py-1.5 font-bold text-orange-300 transition hover:bg-orange-500 hover:text-white"
+        >
+          Atur Background GPS &rarr;
+        </Link>
       </div>
 
       {/* Modal Pilih Kendala SOS */}

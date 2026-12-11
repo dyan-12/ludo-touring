@@ -20,6 +20,7 @@ export const users = pgTable("users", {
   role: text("role").notNull().default("member"),
   last_seen_at: timestamp("last_seen_at", { withTimezone: true }),
   last_map_at: timestamp("last_map_at", { withTimezone: true }),
+  tracking_token: text("tracking_token").unique(),
   created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

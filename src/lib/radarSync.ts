@@ -1,0 +1,53 @@
+import { and, eq, inArray, or } from "drizzle-orm";
+import { getDb } from "@/db";
+import { tourParticipants, tours, users } from "@/db/schema";
+
+/**
+ * Menyimpan koordinat GPS terbaru milik user ke tabel users (status online/map)
+ * serta seluruh rombongan touring aktif (upcoming / ongoing) yang diikuti.
+ */
+export async function recordUserRadarLocation(params: {
+  userId: number;
+  lat: number;
+  lng: number;
+  mapOpen?: boolean;
+}) {
+  const now = new Date();
+  const db = getDb();
+
+  await db
+    .update(users)
+    .set(
+      params.mapOpen
+        ? { last_seen_at: now, last_map_at: now }
+        : { last_seen_at: now }
+    )
+    .where(eq(users.id, params.userId));
+
+  const activeTours = await db
+    .select({ id: tours.id })
+    .from(tours)
+    .where(or(eq(tours.status, "ongoing"), eq(tours.status, "upcoming")));
+
+  const activeTourIds = activeTours.map((t) => t.id);
+  if (activeTourIds.length === 0) {
+    return { updated: 0, syncedAt: now.toISOString() };
+  }
+
+  const updatedRows = await db
+    .update(tourParticipants)
+    .set({
+      lat: params.lat,
+      lng: params.lng,
+      updated_at: now,
+    })
+    .where(
+      and(
+        eq(tourParticipants.user_id, params.userId),
+        inArray(tourParticipants.tour_id, activeTourIds)
+      )
+    )
+    .returning({ id: tourParticipants.id });
+
+  return { updated: updatedRows.length, syncedAt: now.toISOString() };
+}

@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 import { clearAllCache } from "@/lib/cache";
+import { getCapacitorBackgroundPlugin } from "@/lib/capacitorRadar";
 
 export interface AuthUser {
   id: number;
@@ -20,6 +21,7 @@ export interface AuthUser {
   motor_type: string;
   phone: string;
   role?: string;
+  tracking_token?: string | null;
   created_at?: string;
 }
 
@@ -206,29 +208,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(timer);
   }, [user]);
 
-  // Pelacak Lokasi Global Lintas Halaman saat aplikasi terbuka
+  // Pelacak Lokasi Global: Native Background Geolocation di Android APK, atau Web Geolocation di browser
   useEffect(() => {
     if (!user || !radarAlwaysOn) {
       setRadarGpsState(user ? "Dijeda" : "Login dulu");
       return;
     }
-    if (typeof window === "undefined" || !("geolocation" in navigator)) {
-      setRadarGpsState("GPS tidak didukung");
-      return;
-    }
+    if (typeof window === "undefined") return;
 
     const sendHeartbeat = async (lat: number, lng: number) => {
       const nowMs = Date.now();
-      if (nowMs - lastSentAtRef.current < 8000) return;
+      if (nowMs - lastSentAtRef.current < 6000) return;
       lastSentAtRef.current = nowMs;
       try {
-        const isTourMapPath =
-          typeof window !== "undefined" &&
-          window.location.pathname.startsWith("/tours/");
+        const isTourMapPath = window.location.pathname.startsWith("/tours/");
         const res = await fetch("/api/radar/heartbeat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ lat, lng, map_open: isTourMapPath }),
+          body: JSON.stringify({
+            lat,
+            lng,
+            map_open: isTourMapPath,
+            tracking_token: user.tracking_token ?? undefined,
+          }),
         });
         if (res.ok) {
           setLastHeartbeatAt(new Date().toISOString());
@@ -238,6 +240,64 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // Abaikan kegagalan sementara
       }
     };
+
+    const bgPlugin = getCapacitorBackgroundPlugin();
+    if (bgPlugin) {
+      let watcherId: string | null = null;
+      let cancelled = false;
+
+      bgPlugin
+        .addWatcher(
+          {
+            backgroundTitle: "Ludo Touring Radar Aktif",
+            backgroundMessage:
+              "Posisi rombongan terus dikirim meski layar HP mati.",
+            requestPermissions: true,
+            stale: false,
+            distanceFilter: 15,
+          },
+          (location, error) => {
+            if (cancelled) return;
+            if (error) {
+              setRadarGpsState(
+                error.code === "NOT_AUTHORIZED"
+                  ? "Izin GPS ditolak"
+                  : "Mencari sinyal"
+              );
+              return;
+            }
+            if (location) {
+              const lat = Number(location.latitude.toFixed(6));
+              const lng = Number(location.longitude.toFixed(6));
+              latestCoordsRef.current = { lat, lng };
+              setRadarGpsState("Background APK");
+              void sendHeartbeat(lat, lng);
+            }
+          }
+        )
+        .then((id) => {
+          if (cancelled) {
+            void bgPlugin.removeWatcher({ id });
+          } else {
+            watcherId = id;
+          }
+        })
+        .catch(() => {
+          setRadarGpsState("Gagal Background GPS");
+        });
+
+      return () => {
+        cancelled = true;
+        if (watcherId) {
+          void bgPlugin.removeWatcher({ id: watcherId });
+        }
+      };
+    }
+
+    if (!("geolocation" in navigator)) {
+      setRadarGpsState("GPS tidak didukung");
+      return;
+    }
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {

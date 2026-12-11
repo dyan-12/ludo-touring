@@ -2,7 +2,7 @@ import { eq, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
-import { getCurrentUser, hashPassword } from "@/lib/auth";
+import { generateTrackingToken, getCurrentUser, hashPassword } from "@/lib/auth";
 import {
   cleanPhone,
   cleanText,
@@ -84,6 +84,7 @@ export async function POST(req: Request) {
         motor_type: motorType,
         phone,
         role,
+        tracking_token: generateTrackingToken(),
       })
       .returning({
         id: users.id,
@@ -93,6 +94,7 @@ export async function POST(req: Request) {
         motor_type: users.motor_type,
         phone: users.phone,
         role: users.role,
+        tracking_token: users.tracking_token,
         created_at: users.created_at,
       });
 
