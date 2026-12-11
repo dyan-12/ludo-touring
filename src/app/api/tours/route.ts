@@ -173,11 +173,15 @@ export async function GET(req: Request) {
     });
   } catch (error) {
     console.error("GET /api/tours error:", error);
+    const pgCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { code?: unknown }).code)
+        : undefined;
     const message =
       error instanceof Error && error.message.includes("DATABASE_URL")
         ? "DATABASE_URL belum diatur di Environment Variables server."
         : "Gagal memuat daftar jadwal touring.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: message, code: pgCode }, { status: 500 });
   }
 }
 
