@@ -18,6 +18,8 @@ export const users = pgTable("users", {
   motor_type: text("motor_type").notNull(),
   phone: text("phone").notNull(),
   role: text("role").notNull().default("member"),
+  last_seen_at: timestamp("last_seen_at", { withTimezone: true }),
+  last_map_at: timestamp("last_map_at", { withTimezone: true }),
   created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

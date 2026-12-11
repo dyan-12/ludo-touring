@@ -187,6 +187,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Presence ping ringan agar Admin tahu member sedang membuka aplikasi
+  useEffect(() => {
+    if (!user) return;
+    const pingPresence = () => {
+      const isTourMapPath =
+        typeof window !== "undefined" &&
+        window.location.pathname.startsWith("/tours/");
+      fetch("/api/presence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ map_open: isTourMapPath }),
+      }).catch(() => undefined);
+    };
+
+    pingPresence();
+    const timer = setInterval(pingPresence, 20000);
+    return () => clearInterval(timer);
+  }, [user]);
+
   // Pelacak Lokasi Global Lintas Halaman saat aplikasi terbuka
   useEffect(() => {
     if (!user || !radarAlwaysOn) {
@@ -203,10 +222,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (nowMs - lastSentAtRef.current < 8000) return;
       lastSentAtRef.current = nowMs;
       try {
+        const isTourMapPath =
+          typeof window !== "undefined" &&
+          window.location.pathname.startsWith("/tours/");
         const res = await fetch("/api/radar/heartbeat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ lat, lng }),
+          body: JSON.stringify({ lat, lng, map_open: isTourMapPath }),
         });
         if (res.ok) {
           setLastHeartbeatAt(new Date().toISOString());

@@ -43,6 +43,8 @@ export async function GET(req: Request) {
         motor_type: users.motor_type,
         phone: users.phone,
         role: users.role,
+        last_seen_at: users.last_seen_at,
+        last_map_at: users.last_map_at,
         created_at: users.created_at,
       })
       .from(users)
@@ -70,21 +72,64 @@ export async function GET(req: Request) {
 
     const tourIds = tourRows.map((t) => t.id);
     const tourCountMap = new Map<number, { count: number; sos: number }>();
+    const activeTourUserIds = new Set<number>();
+
     if (tourIds.length > 0) {
       const pRows = await db
         .select({
           tour_id: tourParticipants.tour_id,
+          user_id: tourParticipants.user_id,
           is_sos: tourParticipants.is_sos,
         })
         .from(tourParticipants)
         .where(inArray(tourParticipants.tour_id, tourIds));
+
+      const activeTourSet = new Set(
+        tourRows
+          .filter((t) => t.status === "ongoing" || t.status === "upcoming")
+          .map((t) => t.id)
+      );
+
       for (const row of pRows) {
         const prev = tourCountMap.get(row.tour_id) ?? { count: 0, sos: 0 };
         prev.count += 1;
         if (row.is_sos) prev.sos += 1;
         tourCountMap.set(row.tour_id, prev);
+        if (activeTourSet.has(row.tour_id)) {
+          activeTourUserIds.add(row.user_id);
+        }
       }
     }
+
+    const nowMs = Date.now();
+    const ONLINE_WINDOW_MS = 90 * 1000;
+
+    const enrichedMembers = memberList.map((m) => {
+      const seenRecently =
+        m.last_seen_at !== null &&
+        nowMs - new Date(m.last_seen_at).getTime() <= ONLINE_WINDOW_MS;
+      const mapRecently =
+        m.last_map_at !== null &&
+        nowMs - new Date(m.last_map_at).getTime() <= ONLINE_WINDOW_MS;
+      const inActiveTour = activeTourUserIds.has(m.id);
+      const isOnline = seenRecently || mapRecently;
+
+      let onlineDetail: string | null = null;
+      if (mapRecently) {
+        onlineDetail = "Buka Map";
+      } else if (seenRecently && inActiveTour) {
+        onlineDetail = "Ikut Touring";
+      } else if (seenRecently) {
+        onlineDetail = "Buka App";
+      }
+
+      return {
+        ...m,
+        is_online: isOnline,
+        online_detail: onlineDetail,
+        in_active_tour: inActiveTour,
+      };
+    });
 
     const [totalMembersRow] = await db
       .select({ count: sql<number>`count(*)::int` })
@@ -117,7 +162,7 @@ export async function GET(req: Request) {
         active_sos: sosRow?.count ?? 0,
         total_expenses: expenseRow?.total ?? 0,
       },
-      members: memberList,
+      members: enrichedMembers,
       tours: tourRows.map((t) => ({
         ...t,
         participant_count: tourCountMap.get(t.id)?.count ?? 0,

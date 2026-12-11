@@ -147,6 +147,14 @@ export function LiveRadarTab({
 
   // Sinkronisasi otomatis setiap 5 detik saat layar Live Radar dibuka
   useEffect(() => {
+    if (isJoined) {
+      fetch("/api/presence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ map_open: true }),
+      }).catch(() => undefined);
+    }
+
     if (!radarActive) return;
 
     if (isJoined) {

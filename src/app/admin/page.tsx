@@ -6,12 +6,14 @@ import {
   ArrowRight,
   CalendarPlus,
   KeyRound,
+  Pencil,
   RefreshCw,
   Search,
   Shield,
   Trash2,
   UserPlus,
   Users,
+  X,
 } from "lucide-react";
 import { CreateTourModal } from "@/components/CreateTourModal";
 import { useApp } from "@/components/ToastProvider";
@@ -33,6 +35,8 @@ interface AdminMemberItem {
   motor_type: string;
   phone: string;
   role: string;
+  is_online?: boolean;
+  online_detail?: string | null;
   created_at: string;
 }
 
@@ -87,8 +91,18 @@ export default function AdminDashboardPage() {
   const [resetPassValue, setResetPassValue] = useState("");
   const [resettingPass, setResettingPass] = useState(false);
 
-  const loadOverview = useCallback(async (q = "") => {
-    setLoading(true);
+  // Modal edit data member oleh Admin
+  const [editTarget, setEditTarget] = useState<AdminMemberItem | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editUsername, setEditUsername] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editMotor, setEditMotor] = useState("");
+  const [editRole, setEditRole] = useState<"member" | "admin">("member");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const loadOverview = useCallback(async (q = "", silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const params = new URLSearchParams();
       if (q.trim()) params.set("q", q.trim());
@@ -97,24 +111,71 @@ export default function AdminDashboardPage() {
       });
       const json = await res.json();
       if (!res.ok) {
-        showToast(json?.error ?? "Gagal memuat dashboard admin.", "error");
+        if (!silent) showToast(json?.error ?? "Gagal memuat dashboard admin.", "error");
         return;
       }
       setData(json as AdminOverviewData);
     } catch {
-      showToast("Koneksi gagal saat memuat data admin.", "error");
+      if (!silent) showToast("Koneksi gagal saat memuat data admin.", "error");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [showToast]);
 
   useEffect(() => {
     if (user?.role === "admin") {
-      void loadOverview();
+      void loadOverview(memberSearch, false);
+      const timer = setInterval(() => {
+        void loadOverview(memberSearch, true);
+      }, 15000);
+      return () => clearInterval(timer);
     } else if (!authLoading) {
       setLoading(false);
     }
-  }, [user, authLoading, loadOverview]);
+  }, [user, authLoading, loadOverview, memberSearch]);
+
+  const openEditModal = (member: AdminMemberItem) => {
+    setEditTarget(member);
+    setEditName(member.name);
+    setEditUsername(member.username ?? "");
+    setEditEmail(member.email);
+    setEditPhone(member.phone);
+    setEditMotor(member.motor_type);
+    setEditRole(member.role === "admin" ? "admin" : "member");
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editTarget || savingEdit) return;
+
+    setSavingEdit(true);
+    try {
+      const res = await fetch(`/api/admin/members/${editTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editName.trim(),
+          username: editUsername.trim().toLowerCase(),
+          email: editEmail.trim(),
+          phone: editPhone.trim(),
+          motor_type: editMotor.trim(),
+          role: editRole,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast(json?.error ?? "Gagal menyimpan perubahan member.", "error");
+        return;
+      }
+      showToast(`Data ${json.member.name} berhasil diperbarui!`, "success");
+      setEditTarget(null);
+      await loadOverview(memberSearch, true);
+    } catch {
+      showToast("Koneksi gagal saat menyimpan perubahan.", "error");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const handleRegisterMember = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -568,20 +629,38 @@ export default function AdminDashboardPage() {
                         </div>
                       </td>
                       <td className="px-3 py-2.5 align-top">
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleRole(m)}
-                          className={`rounded-lg border px-2 py-0.5 font-bold uppercase ${
-                            m.role === "admin"
-                              ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-                              : "border-zinc-700 bg-obsidian-950 text-zinc-300"
-                          }`}
-                        >
-                          {m.role}
-                        </button>
+                        <div className="flex flex-col items-start gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleRole(m)}
+                            className={`rounded-lg border px-2 py-0.5 font-bold uppercase ${
+                              m.role === "admin"
+                                ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                                : "border-zinc-700 bg-obsidian-950 text-zinc-300"
+                            }`}
+                          >
+                            {m.role}
+                          </button>
+                          {m.is_online && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                              ONLINE
+                              {m.online_detail ? ` (${m.online_detail})` : ""}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-2.5 text-right align-top">
-                        <div className="inline-flex items-center gap-1.5">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(m)}
+                            title="Edit Data Member"
+                            className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[11px] font-semibold text-sky-300 transition hover:bg-sky-500/20"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Edit
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -727,6 +806,143 @@ export default function AdminDashboardPage() {
                 className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
               >
                 {resettingPass ? "Menyimpan..." : "Simpan Password"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Edit Data Member */}
+      {editTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[105] flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+          onClick={() => setEditTarget(null)}
+        >
+          <form
+            onSubmit={handleSaveEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-t-2xl border border-zinc-800 bg-obsidian-900 p-5 shadow-2xl sm:rounded-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+              <h3 className="flex items-center gap-2 text-base font-bold text-white">
+                <Pencil className="h-4 w-4 text-sky-400" />
+                Edit Member: {editTarget.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                    Nama Lengkap
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                    Username
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editUsername}
+                    onChange={(e) =>
+                      setEditUsername(
+                        e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, "")
+                      )
+                    }
+                    className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                  Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                    No. WhatsApp
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                    Jenis Motor
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editMotor}
+                    onChange={(e) => setEditMotor(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                  Role Akun
+                </label>
+                <select
+                  value={editRole}
+                  disabled={editTarget.id === user.id}
+                  onChange={(e) =>
+                    setEditRole(e.target.value === "admin" ? "admin" : "member")
+                  }
+                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none disabled:opacity-50"
+                >
+                  <option value="member">Member</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="rounded-xl border border-zinc-700 bg-obsidian-800 px-3.5 py-2 text-xs font-semibold text-zinc-300"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="rounded-xl bg-gradient-to-r from-orange-500 to-red-600 px-4 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50"
+              >
+                {savingEdit ? "Menyimpan..." : "Simpan Perubahan"}
               </button>
             </div>
           </form>

@@ -1,9 +1,16 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
 import { getCurrentUser, hashPassword } from "@/lib/auth";
-import { parsePositiveInt } from "@/lib/validators";
+import {
+  cleanPhone,
+  cleanText,
+  cleanUsername,
+  isValidEmail,
+  isValidUsername,
+  parsePositiveInt,
+} from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +33,58 @@ export async function PATCH(
     }
 
     const body = await req.json();
-    const updateData: { role?: string; password_hash?: string } = {};
+    const updateData: {
+      name?: string;
+      username?: string;
+      email?: string;
+      phone?: string;
+      motor_type?: string;
+      role?: string;
+      password_hash?: string;
+    } = {};
+
+    if (typeof body?.name === "string") {
+      const name = cleanText(body.name, 80);
+      if (name.length < 2) {
+        return NextResponse.json({ error: "Nama minimal 2 karakter." }, { status: 400 });
+      }
+      updateData.name = name;
+    }
+
+    if (typeof body?.username === "string") {
+      const username = cleanUsername(body.username);
+      if (!isValidUsername(username)) {
+        return NextResponse.json(
+          { error: "Username wajib 3-30 karakter (huruf kecil, angka, titik, underscore)." },
+          { status: 400 }
+        );
+      }
+      updateData.username = username;
+    }
+
+    if (typeof body?.email === "string") {
+      const email = cleanText(body.email, 180).toLowerCase();
+      if (!isValidEmail(email)) {
+        return NextResponse.json({ error: "Format email tidak valid." }, { status: 400 });
+      }
+      updateData.email = email;
+    }
+
+    if (typeof body?.phone === "string") {
+      const phone = cleanPhone(body.phone);
+      if (phone.length < 8) {
+        return NextResponse.json({ error: "Nomor HP/WA tidak valid." }, { status: 400 });
+      }
+      updateData.phone = phone;
+    }
+
+    if (typeof body?.motor_type === "string") {
+      const motorType = cleanText(body.motor_type, 80);
+      if (!motorType) {
+        return NextResponse.json({ error: "Jenis motor wajib diisi." }, { status: 400 });
+      }
+      updateData.motor_type = motorType;
+    }
 
     if (body?.role === "admin" || body?.role === "member") {
       if (targetId === currentUser.id && body.role !== "admin") {
@@ -56,6 +114,35 @@ export async function PATCH(
     }
 
     const db = getDb();
+
+    // Cek duplikasi username / email jika diubah
+    const conflictChecks = [];
+    if (updateData.username) {
+      conflictChecks.push(eq(users.username, updateData.username));
+    }
+    if (updateData.email) {
+      conflictChecks.push(eq(users.email, updateData.email));
+    }
+    if (conflictChecks.length > 0) {
+      const conflicts = await db
+        .select({ id: users.id, username: users.username, email: users.email })
+        .from(users)
+        .where(and(ne(users.id, targetId), or(...conflictChecks)))
+        .limit(1);
+
+      if (conflicts.length > 0) {
+        return NextResponse.json(
+          {
+            error:
+              conflicts[0].username === updateData.username
+                ? "Username sudah dipakai member lain."
+                : "Email sudah dipakai member lain.",
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const [updated] = await db
       .update(users)
       .set(updateData)

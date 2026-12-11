@@ -1,14 +1,14 @@
 import { and, eq, inArray, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { tourParticipants, tours } from "@/db/schema";
+import { tourParticipants, tours, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { parseCoordinate } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Endpoint global untuk memperbarui koordinat GPS user ke seluruh jadwal touring aktif (upcoming / ongoing) yang diikuti.
+ * Endpoint global untuk memperbarui koordinat GPS & status online user ke seluruh jadwal touring aktif.
  */
 export async function POST(req: Request) {
   try {
@@ -20,6 +20,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const lat = parseCoordinate(body?.lat, -90, 90);
     const lng = parseCoordinate(body?.lng, -180, 180);
+    const mapOpen = Boolean(body?.map_open);
 
     if (lat === null || lng === null) {
       return NextResponse.json(
@@ -28,7 +29,18 @@ export async function POST(req: Request) {
       );
     }
 
+    const now = new Date();
     const db = getDb();
+
+    await db
+      .update(users)
+      .set(
+        mapOpen
+          ? { last_seen_at: now, last_map_at: now }
+          : { last_seen_at: now }
+      )
+      .where(eq(users.id, currentUser.id));
+
     const activeTours = await db
       .select({ id: tours.id })
       .from(tours)
@@ -44,7 +56,7 @@ export async function POST(req: Request) {
       .set({
         lat,
         lng,
-        updated_at: new Date(),
+        updated_at: now,
       })
       .where(
         and(
@@ -57,7 +69,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       ok: true,
       updated: updatedRows.length,
-      synced_at: new Date().toISOString(),
+      synced_at: now.toISOString(),
     });
   } catch (error) {
     console.error("POST /api/radar/heartbeat error:", error);

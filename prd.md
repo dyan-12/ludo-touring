@@ -130,7 +130,7 @@
 - **Target Produksi:** `https://ludo-touring.vercel.app` (PWA / Mobile-First Dark Mode oranye-merah).
 
 ### Skema Kolom Database Terkini
-- `users`: `id`, `name`, `username` (UNIQUE), `email` (UNIQUE), `password_hash`, `motor_type`, `phone`, `role` (`admin` / `member`), `created_at`
+- `users`: `id`, `name`, `username` (UNIQUE), `email` (UNIQUE), `password_hash`, `motor_type`, `phone`, `role` (`admin` / `member`), `last_seen_at`, `last_map_at`, `created_at`
 - `tours`: `id`, `tour_code`, `title`, `date`, `meeting_point`, `destination`, `distance_km`, `status`, `created_by`, `created_at`
 - `tour_participants`: `id`, `tour_id`, `user_id`, `role`, `lat`, `lng`, `is_sos`, `sos_message`, `updated_at`
 - `expenses`: `id`, `tour_id`, `title`, `amount`, `paid_by`, `created_at`
@@ -148,3 +148,4 @@
 - `2026-12-11`: Pembangunan penuh aplikasi **Ludo Touring** (skema Drizzle Neon, API auth/tours/radar/expenses, UI Dark Mode PWA, Leaflet Live Radar 5 detik, SOS Darurat + WhatsApp, dan Patungan + Settlement).
 - `2026-12-11`: Penambahan indikator diagnostik `db_configured` & `auth_secret_configured` pada `/api/health` dan pesan error eksplisit jika `DATABASE_URL` belum terpasang di environment produksi.
 - `2026-12-11`: Penambahan Dashboard Admin (`/admin`), jam real-time sesuai lokasi perangkat (`DeviceClock`), login multi-identitas (`username`/`email`/`WA`) + alur Lupa Password OTP (`/forgot-password` + `password_reset_otps`), serta Global Continuous Radar (`/api/radar/heartbeat`) + Screen Wake Lock.
+- `2026-12-11`: Penambahan tombol Edit Member (modal edit lengkap) & indikator status `ONLINE` (saat membuka app / ikut touring / membuka map) di `/admin`, endpoint `/api/presence`, serta konfigurasi pengirim bot WA (`082171528874`) & reply-to Email (`akunadminkita@gmail.com`).

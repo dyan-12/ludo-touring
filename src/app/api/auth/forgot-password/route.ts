@@ -32,6 +32,7 @@ async function sendOtpEmail(toEmail: string, name: string, otp: string) {
   const fromEmail =
     process.env.RESEND_FROM_EMAIL?.trim() ||
     "Ludo Touring <onboarding@resend.dev>";
+  const replyTo = process.env.BOT_EMAIL?.trim() || "akunadminkita@gmail.com";
 
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -41,6 +42,7 @@ async function sendOtpEmail(toEmail: string, name: string, otp: string) {
     },
     body: JSON.stringify({
       from: fromEmail,
+      reply_to: replyTo,
       to: [toEmail],
       subject: "Kode OTP Reset Password — Ludo Touring",
       html: `<div style="font-family:sans-serif;max-width:480px;margin:auto;padding:24px;background:#09090b;color:#fafafa;border-radius:16px;">
