@@ -143,3 +143,4 @@
 ### Log Pembaruan Resmi
 - `2026-12-11`: Inisialisasi `ZettBOT.md` dan penyusunan blueprint awal `prd.md` setelah sesi wawancara produk selesai.
 - `2026-12-11`: Pembangunan penuh aplikasi **Ludo Touring** (skema Drizzle Neon, API auth/tours/radar/expenses, UI Dark Mode PWA, Leaflet Live Radar 5 detik, SOS Darurat + WhatsApp, dan Patungan + Settlement).
+- `2026-12-11`: Penambahan indikator diagnostik `db_configured` & `auth_secret_configured` pada `/api/health` dan pesan error eksplisit jika `DATABASE_URL` belum terpasang di environment produksi.

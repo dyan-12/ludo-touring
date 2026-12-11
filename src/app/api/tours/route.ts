@@ -173,10 +173,11 @@ export async function GET(req: Request) {
     });
   } catch (error) {
     console.error("GET /api/tours error:", error);
-    return NextResponse.json(
-      { error: "Gagal memuat daftar jadwal touring." },
-      { status: 500 }
-    );
+    const message =
+      error instanceof Error && error.message.includes("DATABASE_URL")
+        ? "DATABASE_URL belum diatur di Environment Variables server."
+        : "Gagal memuat daftar jadwal touring.";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
