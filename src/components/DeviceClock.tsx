@@ -16,8 +16,13 @@ export function DeviceClock({ compact = false }: { compact?: boolean }) {
   const [zoneLabel, setZoneLabel] = useState<string>("Lokal");
 
   useEffect(() => {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Jakarta";
-    setZoneLabel(getIndonesiaZoneLabel(tz));
+    try {
+      const tz =
+        Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Jakarta";
+      setZoneLabel(getIndonesiaZoneLabel(tz));
+    } catch {
+      setZoneLabel("WIB");
+    }
     setNow(new Date());
 
     const timer = setInterval(() => {

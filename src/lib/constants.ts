@@ -82,21 +82,27 @@ export function formatRupiah(amount: number): string {
 }
 
 export function formatDateTimeID(input: string | Date): string {
-  const date = input instanceof Date ? input : new Date(input);
-  if (Number.isNaN(date.getTime())) return "-";
-  return new Intl.DateTimeFormat("id-ID", {
-    weekday: "short",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+  try {
+    const date = input instanceof Date ? input : new Date(input);
+    if (Number.isNaN(date.getTime())) return "-";
+    return new Intl.DateTimeFormat("id-ID", {
+      weekday: "short",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  } catch {
+    return "-";
+  }
 }
 
 export function formatRelativeTime(input: string | Date): string {
-  const date = input instanceof Date ? input : new Date(input);
-  const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+  try {
+    const date = input instanceof Date ? input : new Date(input);
+    if (Number.isNaN(date.getTime())) return "baru saja";
+    const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
   if (diffSec < 10) return "baru saja";
   if (diffSec < 60) return `${diffSec} dtk lalu`;
   const diffMin = Math.floor(diffSec / 60);
@@ -104,4 +110,7 @@ export function formatRelativeTime(input: string | Date): string {
   const diffHr = Math.floor(diffMin / 60);
   if (diffHr < 24) return `${diffHr} jam lalu`;
   return formatDateTimeID(date);
+  } catch {
+    return "-";
+  }
 }

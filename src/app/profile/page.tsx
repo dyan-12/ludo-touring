@@ -34,6 +34,9 @@ export default function ProfilePage() {
     lastHeartbeatAt,
     wakeLockActive,
     toggleWakeLock,
+    apkPermissions,
+    requestApkBackgroundPermission,
+    requestApkBatteryUnrestricted,
   } = useApp();
 
   const [name, setName] = useState("");
@@ -439,13 +442,13 @@ export default function ProfilePage() {
               </p>
               <p className="mt-1 text-xs text-zinc-300">
                 {isNativeAndroid
-                  ? "Anda sedang membuka aplikasi Android Ludo Touring. Background GPS aktif otomatis meski layar mati."
+                  ? "Anda sedang membuka aplikasi Android Ludo Touring. Background GPS Native siap mengirim posisi meski layar mati."
                   : "Pasang file APK Ludo Touring agar GPS terus mengirim lokasi meski layar dikunci atau aplikasi ditutup."}
               </p>
             </div>
             {!isNativeAndroid && (
               <a
-                href="https://github.com/dyan-12/ludo-touring/releases/latest"
+                href="https://github.com/dyan-12/ludo-touring/releases/download/android-latest/ludo-touring.apk"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-emerald-500"
@@ -455,10 +458,60 @@ export default function ProfilePage() {
               </a>
             )}
           </div>
+
+          {isNativeAndroid && (
+            <div className="mt-3 space-y-2 rounded-xl border border-zinc-800 bg-obsidian-900 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-zinc-300">
+                  Izin Lokasi Sepanjang Waktu:{" "}
+                  <strong
+                    className={
+                      apkPermissions?.backgroundLocation
+                        ? "text-emerald-400"
+                        : "text-red-400"
+                    }
+                  >
+                    {apkPermissions?.backgroundLocation ? "Aktif" : "Belum Aktif"}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void requestApkBackgroundPermission()}
+                  className="rounded-lg bg-orange-600 px-3 py-1.5 text-[11px] font-bold text-white"
+                >
+                  Izinkan Lokasi Sepanjang Waktu
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-zinc-300">
+                  Pembatasan Baterai:{" "}
+                  <strong
+                    className={
+                      apkPermissions?.ignoringBatteryOptimizations
+                        ? "text-emerald-400"
+                        : "text-red-400"
+                    }
+                  >
+                    {apkPermissions?.ignoringBatteryOptimizations
+                      ? "Tanpa Pembatasan"
+                      : "Masih Dibatasi"}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void requestApkBatteryUnrestricted()}
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white"
+                >
+                  Matikan Pembatasan Baterai
+                </button>
+              </div>
+            </div>
+          )}
+
           <ol className="mt-2.5 list-inside list-decimal space-y-1 text-[11px] text-zinc-400">
             <li>Unduh &amp; install file <code className="text-zinc-200">ludo-touring.apk</code> dari tautan di atas.</li>
-            <li>Login ke akun Anda, lalu saat izin lokasi muncul pilih <strong>&ldquo;Izinkan sepanjang waktu&rdquo;</strong>.</li>
-            <li>Notifikasi <em>Ludo Touring Radar Aktif</em> akan menjaga GPS tetap menyala di saku jaket.</li>
+            <li>Login ke akun Anda, lalu aktifkan <strong>&ldquo;Izinkan Lokasi Sepanjang Waktu&rdquo;</strong> dan <strong>&ldquo;Matikan Pembatasan Baterai&rdquo;</strong>.</li>
+            <li>Notifikasi <em>Ludo Touring Radar Aktif</em> akan menjaga GPS &amp; internet tetap mengirim lokasi di saku jaket.</li>
           </ol>
         </div>
 

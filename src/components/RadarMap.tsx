@@ -14,8 +14,8 @@ interface RadarMapProps {
 
 const DEFAULT_CENTER: [number, number] = [-6.9175, 107.6191];
 
-function escapeHtml(raw: string): string {
-  return raw
+function escapeHtml(raw: string | null | undefined): string {
+  return String(raw ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -23,8 +23,8 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+function getInitials(name: string | null | undefined): string {
+  const parts = String(name ?? "").trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "RD";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();

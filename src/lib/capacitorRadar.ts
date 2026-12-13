@@ -23,27 +23,71 @@ interface BackgroundGeolocationPluginLike {
   openSettings?: () => Promise<void>;
 }
 
+export interface NativeRadarPermissionStatus {
+  fineLocation: boolean;
+  backgroundLocation: boolean;
+  notifications: boolean;
+  ignoringBatteryOptimizations: boolean;
+  serviceRunning: boolean;
+  sdkInt?: number;
+}
+
+export interface NativeRadarPluginLike {
+  startTracking: (options: {
+    trackingToken: string;
+    serverUrl: string;
+  }) => Promise<NativeRadarPermissionStatus & { started?: boolean; reason?: string }>;
+  stopTracking: () => Promise<{ stopped?: boolean }>;
+  getPermissionStatus: () => Promise<NativeRadarPermissionStatus>;
+  requestAllPermissions: () => Promise<NativeRadarPermissionStatus>;
+  requestBatteryOptimization: () => Promise<NativeRadarPermissionStatus>;
+  openAppLocationSettings: () => Promise<NativeRadarPermissionStatus>;
+}
+
 interface CapacitorWindow extends Window {
   Capacitor?: {
     isNativePlatform?: () => boolean;
     getPlatform?: () => string;
     Plugins?: {
       BackgroundGeolocation?: BackgroundGeolocationPluginLike;
+      NativeRadar?: NativeRadarPluginLike;
     };
   };
 }
 
 export function isCapacitorAndroid(): boolean {
   if (typeof window === "undefined") return false;
-  const cap = (window as CapacitorWindow).Capacitor;
-  if (!cap?.isNativePlatform?.()) return false;
-  return cap.getPlatform?.() === "android" || Boolean(cap.Plugins?.BackgroundGeolocation);
+  try {
+    const cap = (window as CapacitorWindow).Capacitor;
+    if (!cap?.isNativePlatform?.()) return false;
+    return (
+      cap.getPlatform?.() === "android" ||
+      Boolean(cap.Plugins?.NativeRadar) ||
+      Boolean(cap.Plugins?.BackgroundGeolocation)
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function getCapacitorBackgroundPlugin():
   | BackgroundGeolocationPluginLike
   | null {
   if (typeof window === "undefined") return null;
-  const cap = (window as CapacitorWindow).Capacitor;
-  return cap?.Plugins?.BackgroundGeolocation ?? null;
+  try {
+    const cap = (window as CapacitorWindow).Capacitor;
+    return cap?.Plugins?.BackgroundGeolocation ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function getNativeRadarPlugin(): NativeRadarPluginLike | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const cap = (window as CapacitorWindow).Capacitor;
+    return cap?.Plugins?.NativeRadar ?? null;
+  } catch {
+    return null;
+  }
 }
