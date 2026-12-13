@@ -1,9 +1,19 @@
 "use client";
 
 import React, { useState } from "react";
+import dynamic from "next/dynamic";
 import { CalendarPlus, X } from "lucide-react";
 import { useApp } from "./ToastProvider";
 import type { TourListItem } from "./TourCard";
+
+const DestinationPickerMap = dynamic(() => import("./DestinationPickerMap"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-[200px] items-center justify-center rounded-xl border border-zinc-800 bg-obsidian-950 text-xs text-zinc-400">
+      Memuat peta titik tujuan...
+    </div>
+  ),
+});
 
 interface CreateTourModalProps {
   open: boolean;
@@ -21,6 +31,8 @@ export function CreateTourModal({
   const [date, setDate] = useState("");
   const [meetingPoint, setMeetingPoint] = useState("");
   const [destination, setDestination] = useState("");
+  const [destLat, setDestLat] = useState<number | null>(null);
+  const [destLng, setDestLng] = useState<number | null>(null);
   const [distanceKm, setDistanceKm] = useState("65");
   const [status, setStatus] = useState<"upcoming" | "ongoing">("upcoming");
   const [submitting, setSubmitting] = useState(false);
@@ -36,6 +48,8 @@ export function CreateTourModal({
       date: date.trim(),
       meeting_point: meetingPoint.trim(),
       destination: destination.trim(),
+      dest_lat: destLat,
+      dest_lng: destLng,
       distance_km: Number(distanceKm),
       status,
     };
@@ -84,6 +98,8 @@ export function CreateTourModal({
       setDate("");
       setMeetingPoint("");
       setDestination("");
+      setDestLat(null);
+      setDestLng(null);
       setDistanceKm("65");
       setStatus("upcoming");
       onCreated(newCardItem);
@@ -199,6 +215,23 @@ export function CreateTourModal({
               onChange={(e) => setDestination(e.target.value)}
               placeholder="Contoh: Pemandian Air Panas Ciater"
               className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/30"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-zinc-300">
+              Tentukan Titik Lokasi Tujuan di Peta (Road Captain)
+            </label>
+            <DestinationPickerMap
+              lat={destLat}
+              lng={destLng}
+              onSelect={(pickedLat, pickedLng, suggestedLabel) => {
+                setDestLat(pickedLat);
+                setDestLng(pickedLng);
+                if (suggestedLabel && !destination.trim()) {
+                  setDestination(suggestedLabel);
+                }
+              }}
             />
           </div>
 

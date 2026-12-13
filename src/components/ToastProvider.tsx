@@ -387,6 +387,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const status = await nativeRadar.getPermissionStatus();
           setApkPermissions(status);
 
+          if (status.notificationTapped) {
+            const wantStop = await confirmAction({
+              title: "Akhiri Radar Touring?",
+              description:
+                "Tekan 'Akhiri Radar Touring' untuk menghentikan pelacakan GPS & peta di latar belakang.",
+              confirmLabel: "Akhiri Radar Touring",
+              cancelLabel: "Tetap Aktif",
+              danger: true,
+            });
+            if (wantStop) {
+              setRadarAlwaysOn(false);
+              await nativeRadar.stopTracking();
+              setRadarGpsState("Radar Diakhiri");
+              return;
+            }
+          }
+
+          if (status.stoppedManually) {
+            setRadarAlwaysOn(false);
+            setRadarGpsState("Radar Diakhiri");
+            return;
+          }
+
           const needsSetup =
             !status.fineLocation ||
             !status.backgroundLocation ||
@@ -415,7 +438,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const syncOnVisible = () => {
         if (document.visibilityState === "visible") {
-          void refreshApkPermissions();
+          void refreshApkPermissions().then(async (st) => {
+            if (!st) return;
+            if (st.notificationTapped) {
+              const wantStop = await confirmAction({
+                title: "Akhiri Radar Touring?",
+                description:
+                  "Tekan 'Akhiri Radar Touring' untuk menghentikan pelacakan GPS & peta di latar belakang.",
+                confirmLabel: "Akhiri Radar Touring",
+                cancelLabel: "Tetap Aktif",
+                danger: true,
+              });
+              if (wantStop) {
+                setRadarAlwaysOn(false);
+                await nativeRadar.stopTracking();
+                setRadarGpsState("Radar Diakhiri");
+                return;
+              }
+            }
+            if (st.stoppedManually) {
+              setRadarAlwaysOn(false);
+              setRadarGpsState("Radar Diakhiri");
+            }
+          });
         }
       };
       document.addEventListener("visibilitychange", syncOnVisible);
@@ -543,7 +588,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       navigator.geolocation.clearWatch(watchId);
       clearInterval(periodicTimer);
     };
-  }, [user, radarAlwaysOn]);
+  }, [user, radarAlwaysOn, confirmAction, refreshApkPermissions, setRadarAlwaysOn]);
 
   const value = useMemo<AppContextValue>(
     () => ({

@@ -114,6 +114,17 @@ export function ExpensesTab({
   const [editPersonalAmount, setEditPersonalAmount] = useState("");
   const [editPersonalUserId, setEditPersonalUserId] = useState<string>("");
 
+  // State Edit / Tambah Cepat Pengeluaran di Kartu Member
+  const [editingExpenseId, setEditingExpenseId] = useState<number | null>(null);
+  const [editExpenseTitle, setEditExpenseTitle] = useState("");
+  const [editExpenseAmount, setEditExpenseAmount] = useState("");
+  const [editExpensePaidBy, setEditExpensePaidBy] = useState("");
+  const [quickMemberUserId, setQuickMemberUserId] = useState<number | null>(
+    null
+  );
+  const [quickTitle, setQuickTitle] = useState("");
+  const [quickAmount, setQuickAmount] = useState("");
+
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -455,6 +466,133 @@ export function ExpensesTab({
     }
   };
 
+  const handleSaveEditExpense = async (expenseId: number) => {
+    if (submitting) return;
+    const parsedAmount = Number(editExpenseAmount.replace(/[^0-9]/g, ""));
+    if (!editExpenseTitle.trim() || !parsedAmount || parsedAmount <= 0) {
+      showToast("Isi keterangan dan nominal yang valid.", "warning");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/tours/${tourId}/expenses/${expenseId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: editExpenseTitle.trim(),
+          amount: parsedAmount,
+          paid_by: editExpensePaidBy ? Number(editExpensePaidBy) : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data?.error ?? "Gagal memperbarui pengeluaran.", "error");
+        return;
+      }
+      onUpdated(
+        data.finance.expenses,
+        data.finance.contributions,
+        data.finance.settlement,
+        data.finance.personal_expenses
+      );
+      setEditingExpenseId(null);
+      showToast("Catatan pengeluaran diperbarui.", "success");
+    } catch {
+      showToast("Koneksi gagal saat menyimpan perubahan.", "error");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleQuickAddForMember = async (memberUserId: number) => {
+    if (!isJoined || submitting) return;
+    const parsedAmount = Number(quickAmount.replace(/[^0-9]/g, ""));
+    if (!quickTitle.trim() || !parsedAmount || parsedAmount <= 0) {
+      showToast("Isi keterangan dan nominal yang valid.", "warning");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/tours/${tourId}/expenses`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: quickTitle.trim(),
+          amount: parsedAmount,
+          paid_by: memberUserId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data?.error ?? "Gagal menyimpan catatan member.", "error");
+        return;
+      }
+      onUpdated(data.expenses, data.contributions ?? contributions, data.settlement);
+      setQuickMemberUserId(null);
+      setQuickTitle("");
+      setQuickAmount("");
+      showToast("Catatan pengeluaran member berhasil disimpan.", "success");
+    } catch {
+      showToast("Koneksi gagal saat menyimpan catatan.", "error");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteMemberRecords = async (
+    memberUserId: number,
+    memberName: string
+  ) => {
+    const mExpenses = expenses.filter((e) => e.paid_by === memberUserId);
+    const mPayments = contributions.filter(
+      (c) => c.from_user_id === memberUserId
+    );
+    if (mExpenses.length === 0 && mPayments.length === 0) {
+      showToast(`Belum ada catatan pengeluaran milik ${memberName}.`, "info");
+      return;
+    }
+
+    const ok = await confirmAction({
+      title: `Hapus Catatan ${memberName}?`,
+      description: `Hapus ${mExpenses.length} pengeluaran dan ${mPayments.length} bayar partisipasi milik ${memberName}?`,
+      confirmLabel: "Hapus Semua",
+      danger: true,
+    });
+    if (!ok) return;
+
+    setDeletingId(`member-${memberUserId}`);
+    try {
+      for (const exp of mExpenses) {
+        await fetch(`/api/tours/${tourId}/expenses/${exp.id}`, {
+          method: "DELETE",
+        });
+      }
+      for (const pay of mPayments) {
+        await fetch(`/api/tours/${tourId}/contributions/${pay.id}`, {
+          method: "DELETE",
+        });
+      }
+      const refreshRes = await fetch(`/api/tours/${tourId}/expenses`, {
+        cache: "no-store",
+      });
+      if (refreshRes.ok) {
+        const refreshed = await refreshRes.json();
+        onUpdated(
+          refreshed.expenses,
+          refreshed.contributions ?? [],
+          refreshed.settlement
+        );
+      }
+      showToast(`Catatan milik ${memberName} berhasil dihapus.`, "info");
+    } catch {
+      showToast("Koneksi gagal saat menghapus catatan.", "error");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const handleDeletePersonal = async (item: PersonalExpenseItem) => {
     if (!canManagePersonal || deletingId !== null) return;
     const ok = await confirmAction({
@@ -629,47 +767,50 @@ export function ExpensesTab({
         </div>
       </div>
 
-      {/* Form Catat Pengeluaran Baru + Tombol Bayar Partisipasi di Sampingnya */}
+      {/* Form Catat Pengeluaran Baru + Tombol Bayar Partisipasi + Pengeluaran Pribadi */}
       {isJoined ? (
         <div className="rounded-2xl border border-zinc-800 bg-obsidian-900 p-4">
-          <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 pb-3">
+          <div className="grid grid-cols-3 gap-1.5 border-b border-zinc-800 pb-3 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
             <button
               type="button"
               onClick={() => setFormMode("expense")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition sm:text-sm ${
+              className={`flex items-center justify-center gap-1 rounded-lg px-1.5 py-2 text-[10.5px] font-bold leading-tight transition sm:inline-flex sm:gap-1.5 sm:rounded-xl sm:px-3.5 sm:text-xs ${
                 formMode === "expense"
                   ? "bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-glow"
                   : "border border-zinc-700 bg-obsidian-950 text-zinc-300 hover:bg-obsidian-800"
               }`}
             >
-              <PlusCircle className="h-4 w-4" />
-              Catat Pengeluaran Baru
+              <PlusCircle className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+              <span className="truncate sm:hidden">Pengeluaran</span>
+              <span className="hidden sm:inline">Catat Pengeluaran Baru</span>
             </button>
 
             <button
               type="button"
               onClick={() => setFormMode("participation")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition sm:text-sm ${
+              className={`flex items-center justify-center gap-1 rounded-lg px-1.5 py-2 text-[10.5px] font-bold leading-tight transition sm:inline-flex sm:gap-1.5 sm:rounded-xl sm:px-3.5 sm:text-xs ${
                 formMode === "participation"
                   ? "bg-emerald-600 text-white shadow-lg"
                   : "border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
               }`}
             >
-              <Banknote className="h-4 w-4" />
-              Bayar Partisipasi
+              <Banknote className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+              <span className="truncate sm:hidden">Partisipasi</span>
+              <span className="hidden sm:inline">Bayar Partisipasi</span>
             </button>
 
             <button
               type="button"
               onClick={() => setFormMode("personal")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition sm:text-sm ${
+              className={`flex items-center justify-center gap-1 rounded-lg px-1.5 py-2 text-[10.5px] font-bold leading-tight transition sm:inline-flex sm:gap-1.5 sm:rounded-xl sm:px-3.5 sm:text-xs ${
                 formMode === "personal"
                   ? "bg-violet-600 text-white shadow-lg"
                   : "border border-violet-500/40 bg-violet-500/10 text-violet-300 hover:bg-violet-500/20"
               }`}
             >
-              <User className="h-4 w-4" />
-              Pengeluaran Pribadi
+              <User className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+              <span className="truncate sm:hidden">Pribadi</span>
+              <span className="hidden sm:inline">Pengeluaran Pribadi</span>
             </button>
           </div>
 
@@ -960,47 +1101,189 @@ export function ExpensesTab({
                   </div>
 
                   {/* Daftar pengeluaran milik member ini */}
-                  <div className="mt-2.5 space-y-1 text-[11px]">
+                  <div className="mt-2.5 space-y-1.5 text-[11px]">
                     {memberExpenses.length === 0 && memberPayments.length === 0 ? (
                       <p className="text-zinc-500">
                         Belum ada catatan pengeluaran dari {b.name}.
                       </p>
                     ) : (
                       <>
-                        {memberExpenses.map((me) => (
-                          <div
-                            key={`me-${me.id}`}
-                            className="flex items-center justify-between gap-2 text-zinc-300"
-                          >
-                            <span className="truncate">• {me.title}</span>
-                            <span className="shrink-0 font-mono text-orange-300">
-                              {formatRupiah(me.amount)}
-                            </span>
-                          </div>
-                        ))}
-                        {memberPayments.map((mp) => (
-                          <div
-                            key={`mp-${mp.id}`}
-                            className="flex items-center justify-between gap-2 text-emerald-300"
-                          >
-                            <span className="truncate">
-                              • Bayar ke {mp.to_name}
-                            </span>
-                            <span className="shrink-0 font-mono">
-                              {formatRupiah(mp.amount)}
-                            </span>
-                          </div>
-                        ))}
+                        {memberExpenses.map((me) => {
+                          const canModifyMe =
+                            isCreator ||
+                            canManagePersonal ||
+                            currentUserId === me.paid_by;
+                          const isEditingMe = editingExpenseId === me.id;
+                          return isEditingMe ? (
+                            <div
+                              key={`me-${me.id}`}
+                              className="space-y-1.5 rounded-lg border border-orange-500/40 bg-obsidian-900 p-2"
+                            >
+                              <div className="flex gap-1.5">
+                                <input
+                                  type="text"
+                                  value={editExpenseTitle}
+                                  onChange={(e) =>
+                                    setEditExpenseTitle(e.target.value)
+                                  }
+                                  className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-xs text-white"
+                                />
+                                <input
+                                  type="number"
+                                  value={editExpenseAmount}
+                                  onChange={(e) =>
+                                    setEditExpenseAmount(e.target.value)
+                                  }
+                                  className="w-24 rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-xs text-white"
+                                />
+                              </div>
+                              <div className="flex justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingExpenseId(null)}
+                                  className="rounded-md border border-zinc-700 px-2 py-1 text-[10px] text-zinc-300"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={submitting}
+                                  onClick={() =>
+                                    void handleSaveEditExpense(me.id)
+                                  }
+                                  className="rounded-md bg-orange-600 px-2.5 py-1 text-[10px] font-bold text-white"
+                                >
+                                  Simpan
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div
+                              key={`me-${me.id}`}
+                              className="flex items-center justify-between gap-2 text-zinc-300"
+                            >
+                              <span className="truncate">• {me.title}</span>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <span className="font-mono text-orange-300">
+                                  {formatRupiah(me.amount)}
+                                </span>
+                                {canModifyMe && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingExpenseId(me.id);
+                                        setEditExpenseTitle(me.title);
+                                        setEditExpenseAmount(String(me.amount));
+                                        setEditExpensePaidBy(
+                                          String(me.paid_by)
+                                        );
+                                      }}
+                                      aria-label="Edit pengeluaran"
+                                      className="rounded p-0.5 text-zinc-400 hover:bg-orange-500/15 hover:text-orange-300"
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={deletingId === `exp-${me.id}`}
+                                      onClick={() => void handleDeleteExpense(me)}
+                                      aria-label="Hapus pengeluaran"
+                                      className="rounded p-0.5 text-zinc-400 hover:bg-red-500/15 hover:text-red-400"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {memberPayments.map((mp) => {
+                          const canDelPay =
+                            isCreator ||
+                            canManagePersonal ||
+                            currentUserId === mp.from_user_id ||
+                            currentUserId === mp.to_user_id;
+                          return (
+                            <div
+                              key={`mp-${mp.id}`}
+                              className="flex items-center justify-between gap-2 text-emerald-300"
+                            >
+                              <span className="truncate">
+                                • Bayar ke {mp.to_name}
+                              </span>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <span className="font-mono">
+                                  {formatRupiah(mp.amount)}
+                                </span>
+                                {canDelPay && (
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === `con-${mp.id}`}
+                                    onClick={() =>
+                                      void handleDeleteContribution(mp)
+                                    }
+                                    aria-label="Hapus partisipasi"
+                                    className="rounded p-0.5 text-zinc-400 hover:bg-red-500/15 hover:text-red-400"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </>
+                    )}
+
+                    {quickMemberUserId === b.user_id && (
+                      <div className="mt-2 space-y-1.5 rounded-lg border border-orange-500/40 bg-obsidian-900 p-2">
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={quickTitle}
+                            onChange={(e) => setQuickTitle(e.target.value)}
+                            placeholder={`Catatan biaya ${b.name}...`}
+                            className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-xs text-white"
+                          />
+                          <input
+                            type="number"
+                            value={quickAmount}
+                            onChange={(e) => setQuickAmount(e.target.value)}
+                            placeholder="Nominal"
+                            className="w-24 rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-xs text-white"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setQuickMemberUserId(null)}
+                            className="rounded-md border border-zinc-700 px-2 py-1 text-[10px] text-zinc-300"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() =>
+                              void handleQuickAddForMember(b.user_id)
+                            }
+                            className="rounded-md bg-orange-600 px-2.5 py-1 text-[10px] font-bold text-white"
+                          >
+                            Simpan
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 </div>
 
-                <div className="mt-3 flex items-center gap-2 border-t border-zinc-800/80 pt-2.5">
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-zinc-800/80 pt-2.5">
                   <button
                     type="button"
                     onClick={() => handleShareToMember(b.user_id, false)}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600/90 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-emerald-500"
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600/90 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-emerald-500"
                   >
                     <MessageCircle className="h-3.5 w-3.5" />
                     Share WA {b.name.split(" ")[0]}
@@ -1008,7 +1291,7 @@ export function ExpensesTab({
                   <button
                     type="button"
                     onClick={() => handleShareToMember(b.user_id, true)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-900 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800"
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-900 px-2 py-1.5 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800"
                   >
                     {copiedKey === `member-${b.user_id}` ? (
                       <Check className="h-3 w-3 text-emerald-400" />
@@ -1017,6 +1300,45 @@ export function ExpensesTab({
                     )}
                     Salin
                   </button>
+                  {(isCreator ||
+                    canManagePersonal ||
+                    currentUserId === b.user_id) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (memberExpenses.length > 0) {
+                            const firstExp = memberExpenses[0];
+                            setEditingExpenseId(firstExp.id);
+                            setEditExpenseTitle(firstExp.title);
+                            setEditExpenseAmount(String(firstExp.amount));
+                            setEditExpensePaidBy(String(firstExp.paid_by));
+                          } else {
+                            setQuickMemberUserId(
+                              quickMemberUserId === b.user_id ? null : b.user_id
+                            );
+                            setQuickTitle("");
+                            setQuickAmount("");
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-orange-500/40 bg-orange-500/10 px-2 py-1.5 text-[11px] font-semibold text-orange-300 hover:bg-orange-500/20"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingId === `member-${b.user_id}`}
+                        onClick={() =>
+                          void handleDeleteMemberRecords(b.user_id, b.name)
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1.5 text-[11px] font-semibold text-red-300 hover:bg-red-500/20 disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Hapus
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             );

@@ -34,6 +34,8 @@ export const tours = pgTable("tours", {
   date: timestamp("date", { withTimezone: true }).notNull(),
   meeting_point: text("meeting_point").notNull(),
   destination: text("destination").notNull(),
+  dest_lat: doublePrecision("dest_lat"),
+  dest_lng: doublePrecision("dest_lng"),
   distance_km: integer("distance_km").notNull(),
   status: text("status").notNull().default("upcoming"),
   created_by: integer("created_by")

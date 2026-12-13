@@ -6,8 +6,11 @@ import Link from "next/link";
 import {
   AlertTriangle,
   CheckCircle2,
+  ExternalLink,
+  Flag,
   LocateFixed,
   MessageCircle,
+  Navigation,
   Pause,
   Play,
   Radio,
@@ -19,6 +22,7 @@ import {
 import { SOS_PRESETS, formatRelativeTime } from "@/lib/constants";
 import { buildSosWhatsAppText } from "@/lib/settlements";
 import type { ParticipantItem } from "./ParticipantsTab";
+import type { RouteMetrics } from "./RadarMap";
 import { useApp } from "./ToastProvider";
 
 const RadarMap = dynamic(() => import("./RadarMap"), {
@@ -37,26 +41,42 @@ interface LiveRadarTabProps {
   tourId: number;
   tourTitle: string;
   tourCode: string;
+  destinationName: string;
+  destLat: number | null;
+  destLng: number | null;
   isJoined: boolean;
   currentUserId: number | null;
   participants: ParticipantItem[];
   onParticipantsSynced: (participants: ParticipantItem[]) => void;
+  onDestinationUpdated?: (next: {
+    destination: string;
+    dest_lat: number;
+    dest_lng: number;
+  }) => void;
 }
 
 export function LiveRadarTab({
   tourId,
   tourTitle,
   tourCode,
+  destinationName,
+  destLat,
+  destLng,
   isJoined,
   currentUserId,
   participants,
   onParticipantsSynced,
+  onDestinationUpdated,
 }: LiveRadarTabProps) {
   const { showToast, confirmAction, wakeLockActive, toggleWakeLock } = useApp();
   const [radarActive, setRadarActive] = useState<boolean>(true);
   const [gpsStatus, setGpsStatus] = useState<string>("Menunggu izin GPS...");
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [syncing, setSyncing] = useState<boolean>(false);
+
+  const [pickDestMode, setPickDestMode] = useState<boolean>(false);
+  const [savingDest, setSavingDest] = useState<boolean>(false);
+  const [routeInfo, setRouteInfo] = useState<RouteMetrics | null>(null);
 
   const [sosModalOpen, setSosModalOpen] = useState<boolean>(false);
   const [selectedPreset, setSelectedPreset] = useState<string>(SOS_PRESETS[0]);
@@ -69,6 +89,51 @@ export function LiveRadarTab({
   const myParticipant = useMemo(
     () => participants.find((p) => p.user_id === currentUserId) ?? null,
     [participants, currentUserId]
+  );
+  const isRoadCaptain = myParticipant?.role === "Road Captain";
+
+  const handleSaveDestination = useCallback(
+    async (lat: number, lng: number) => {
+      if (!isRoadCaptain || savingDest) return;
+      setSavingDest(true);
+      try {
+        const res = await fetch(`/api/tours/${tourId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dest_lat: lat, dest_lng: lng }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(
+            data?.error ?? "Gagal menyimpan titik lokasi tujuan.",
+            "error"
+          );
+          return;
+        }
+        onDestinationUpdated?.({
+          destination: data.tour?.destination ?? destinationName,
+          dest_lat: lat,
+          dest_lng: lng,
+        });
+        setPickDestMode(false);
+        showToast(
+          "Titik lokasi tujuan & rute terbaik berhasil diperbarui!",
+          "success"
+        );
+      } catch {
+        showToast("Koneksi gagal saat menyimpan titik tujuan.", "error");
+      } finally {
+        setSavingDest(false);
+      }
+    },
+    [
+      isRoadCaptain,
+      savingDest,
+      tourId,
+      showToast,
+      onDestinationUpdated,
+      destinationName,
+    ]
   );
 
   const sosList = useMemo(
@@ -442,8 +507,81 @@ export function LiveRadarTab({
         </div>
       </div>
 
+      {/* Bar Tujuan & Rute Terbaik (Khusus Road Captain tentukan titik tujuan) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-obsidian-900 p-4">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Flag className="h-4 w-4 text-orange-400" />
+            <span className="text-xs font-bold text-white sm:text-sm">
+              Tujuan Akhir: {destinationName}
+            </span>
+            {routeInfo && (
+              <span className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold text-sky-300">
+                <Navigation className="h-3 w-3" />
+                {routeInfo.distanceKm} km &bull; ~{routeInfo.durationMin} mnt
+              </span>
+            )}
+          </div>
+          <p className="text-[11px] text-zinc-400">
+            {destLat !== null && destLng !== null
+              ? `Koordinat tujuan: ${destLat.toFixed(5)}, ${destLng.toFixed(5)} (garis biru menunjukkan rute jalan terbaik)`
+              : isRoadCaptain
+              ? "Titik lokasi tujuan belum dikunci. Tekan tombol di kanan untuk menandai di peta."
+              : "Menunggu Road Captain menandai titik lokasi tujuan di peta."}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {destLat !== null && destLng !== null && (
+            <a
+              href={`https://www.google.com/maps/dir/?api=1&destination=${destLat},${destLng}&travelmode=driving`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs font-bold text-sky-300 transition hover:bg-sky-500 hover:text-white"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Rute Google Maps
+            </a>
+          )}
+
+          {isRoadCaptain && (
+            <button
+              type="button"
+              disabled={savingDest}
+              onClick={() => setPickDestMode((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                pickDestMode
+                  ? "bg-orange-600 text-white shadow-glow"
+                  : "border border-orange-500/40 bg-orange-500/15 text-orange-300 hover:bg-orange-500 hover:text-white"
+              }`}
+            >
+              <Flag className="h-3.5 w-3.5" />
+              {savingDest
+                ? "Menyimpan..."
+                : pickDestMode
+                ? "Batal Pilih Titik"
+                : destLat !== null
+                ? "Geser Titik Tujuan"
+                : "Tentukan Titik di Peta"}
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Peta Leaflet */}
-      <RadarMap participants={participants} currentUserId={currentUserId} />
+      <RadarMap
+        participants={participants}
+        currentUserId={currentUserId}
+        destination={{
+          name: destinationName,
+          lat: destLat,
+          lng: destLng,
+        }}
+        isRoadCaptain={isRoadCaptain}
+        pickDestinationMode={pickDestMode}
+        onPickDestination={(lat, lng) => void handleSaveDestination(lat, lng)}
+        onRouteInfo={setRouteInfo}
+      />
 
       {/* Legenda Ring Peta */}
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-zinc-800/80 bg-obsidian-900/70 px-4 py-3 text-xs text-zinc-300">
@@ -457,6 +595,9 @@ export function LiveRadarTab({
         <span className="inline-flex items-center gap-1.5">
           <span className="h-3.5 w-3.5 rounded-full border-2 border-blue-500 bg-obsidian-950" /> Ring Luar Biru (Road Captain)
         </span>
+        <span className="inline-flex items-center gap-1.5 text-orange-300">
+          ★ Titik Tujuan
+        </span>
         <span className="inline-flex items-center gap-1.5 text-red-300">
           <span className="h-3 w-3 rounded-full bg-red-600" /> SOS Darurat
         </span>
@@ -466,22 +607,14 @@ export function LiveRadarTab({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-orange-500/30 bg-obsidian-900/90 px-4 py-3 text-xs">
         <span className="text-zinc-300">
           Mau GPS tetap aktif saat layar HP dimatikan atau aplikasi ditutup? Gunakan{" "}
-          <strong>APK Android</strong> atau <strong>OwnTracks iPhone</strong>, atau pantau lewat <strong>Hub Pencari</strong>.
+          <strong>APK Android</strong> atau <strong>OwnTracks iPhone</strong>.
         </span>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/hub"
-            className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 font-bold text-emerald-300 transition hover:bg-emerald-500 hover:text-white"
-          >
-            Buka Hub Pencari
-          </Link>
-          <Link
-            href="/profile#background-radar"
-            className="rounded-xl bg-orange-500/15 px-3 py-1.5 font-bold text-orange-300 transition hover:bg-orange-500 hover:text-white"
-          >
-            Atur Background GPS &rarr;
-          </Link>
-        </div>
+        <Link
+          href="/profile#background-radar"
+          className="rounded-xl bg-orange-500/15 px-3 py-1.5 font-bold text-orange-300 transition hover:bg-orange-500 hover:text-white"
+        >
+          Atur Background GPS &rarr;
+        </Link>
       </div>
 
       {/* Modal Pilih Kendala SOS */}

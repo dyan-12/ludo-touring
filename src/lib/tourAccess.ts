@@ -45,6 +45,8 @@ export async function getTourAccessContext(tourId: number, user: SafeUser) {
       date: tours.date,
       meeting_point: tours.meeting_point,
       destination: tours.destination,
+      dest_lat: tours.dest_lat,
+      dest_lng: tours.dest_lng,
       distance_km: tours.distance_km,
       status: tours.status,
       created_by: tours.created_by,

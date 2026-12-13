@@ -1,14 +1,19 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { tours } from "@/db/schema";
+import { tourParticipants, tours } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import {
   getTourAccessContext,
   loadTourFinance,
   loadTourParticipantsDetailed,
 } from "@/lib/tourAccess";
-import { isValidTourStatus, parsePositiveInt } from "@/lib/validators";
+import {
+  cleanText,
+  isValidTourStatus,
+  parseCoordinate,
+  parsePositiveInt,
+} from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
@@ -87,8 +92,22 @@ export async function PATCH(
     }
 
     const body = await req.json();
-    if (!isValidTourStatus(body?.status)) {
-      return NextResponse.json({ error: "Status touring tidak valid." }, { status: 400 });
+    const hasDestinationPatch =
+      body?.dest_lat !== undefined || body?.dest_lng !== undefined;
+    const hasStatusPatch = body?.status !== undefined;
+
+    if (!hasDestinationPatch && !hasStatusPatch) {
+      return NextResponse.json(
+        { error: "Tidak ada data pembaruan yang dikirim." },
+        { status: 400 }
+      );
+    }
+
+    if (hasStatusPatch && !isValidTourStatus(body?.status)) {
+      return NextResponse.json(
+        { error: "Status touring tidak valid." },
+        { status: 400 }
+      );
     }
 
     const db = getDb();
@@ -99,18 +118,71 @@ export async function PATCH(
       .limit(1);
 
     if (!existing) {
-      return NextResponse.json({ error: "Jadwal touring tidak ditemukan." }, { status: 404 });
-    }
-    if (existing.created_by !== currentUser.id && currentUser.role !== "admin") {
       return NextResponse.json(
-        { error: "Hanya Pembuat Acara atau Admin yang berhak mengubah status touring." },
-        { status: 403 }
+        { error: "Jadwal touring tidak ditemukan." },
+        { status: 404 }
       );
+    }
+
+    const updates: {
+      status?: string;
+      dest_lat?: number | null;
+      dest_lng?: number | null;
+      destination?: string;
+    } = {};
+
+    if (hasStatusPatch) {
+      if (existing.created_by !== currentUser.id && currentUser.role !== "admin") {
+        return NextResponse.json(
+          { error: "Hanya Pembuat Acara atau Admin yang berhak mengubah status touring." },
+          { status: 403 }
+        );
+      }
+      updates.status = body.status;
+    }
+
+    if (hasDestinationPatch) {
+      const [myParticipant] = await db
+        .select({ role: tourParticipants.role })
+        .from(tourParticipants)
+        .where(
+          and(
+            eq(tourParticipants.tour_id, tourId),
+            eq(tourParticipants.user_id, currentUser.id),
+            eq(tourParticipants.approval_status, "approved")
+          )
+        )
+        .limit(1);
+
+      if (myParticipant?.role !== "Road Captain") {
+        return NextResponse.json(
+          {
+            error:
+              "Hanya Road Captain yang berhak menentukan titik lokasi tujuan di peta.",
+          },
+          { status: 403 }
+        );
+      }
+
+      const destLat = parseCoordinate(body?.dest_lat, -90, 90);
+      const destLng = parseCoordinate(body?.dest_lng, -180, 180);
+      if (destLat === null || destLng === null) {
+        return NextResponse.json(
+          { error: "Koordinat titik tujuan tidak valid." },
+          { status: 400 }
+        );
+      }
+      updates.dest_lat = destLat;
+      updates.dest_lng = destLng;
+      const nextLabel = cleanText(body?.destination, 160);
+      if (nextLabel) {
+        updates.destination = nextLabel;
+      }
     }
 
     const [updated] = await db
       .update(tours)
-      .set({ status: body.status })
+      .set(updates)
       .where(eq(tours.id, tourId))
       .returning();
 

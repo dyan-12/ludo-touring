@@ -4,12 +4,32 @@ import React, { useEffect, useMemo, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Crosshair } from "lucide-react";
-import { formatRelativeTime } from "@/lib/constants";
+import {
+  ARRIVAL_RADIUS_METERS,
+  calculateDistanceMeters,
+  formatRelativeTime,
+} from "@/lib/constants";
 import type { ParticipantItem } from "./ParticipantsTab";
+
+export interface DestinationInfo {
+  name: string;
+  lat: number | null;
+  lng: number | null;
+}
+
+export interface RouteMetrics {
+  distanceKm: number;
+  durationMin: number;
+}
 
 interface RadarMapProps {
   participants: ParticipantItem[];
   currentUserId: number | null;
+  destination?: DestinationInfo | null;
+  isRoadCaptain?: boolean;
+  pickDestinationMode?: boolean;
+  onPickDestination?: (lat: number, lng: number) => void;
+  onRouteInfo?: (info: RouteMetrics | null) => void;
 }
 
 const DEFAULT_CENTER: [number, number] = [-6.9175, 107.6191];
@@ -34,9 +54,7 @@ function buildRiderIcon(participant: ParticipantItem): L.DivIcon {
   const isRoadCaptain = participant.role === "Road Captain";
   const isOnline = Boolean(participant.is_online);
 
-  // Ring status: Hijau saat Online, Merah saat Offline
   const statusRingColor = isOnline ? "#22C55E" : "#EF4444";
-  // Ring lapisan luar biru khusus Road Captain
   const outerBlueRing = isRoadCaptain
     ? "border:3px solid #3B82F6;box-shadow:0 0 14px rgba(59,130,246,0.75);"
     : "";
@@ -75,19 +93,72 @@ function buildRiderIcon(participant: ParticipantItem): L.DivIcon {
   });
 }
 
+function buildDestinationIcon(): L.DivIcon {
+  return L.divIcon({
+    className: "ludo-destination-marker",
+    iconSize: [38, 38],
+    iconAnchor: [19, 34],
+    html: `
+      <div style="display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9999px;background:linear-gradient(135deg,#F97316,#DC2626);border:3px solid #FFFFFF;box-shadow:0 6px 16px rgba(249,115,22,0.75);color:#FFFFFF;font-size:16px;font-weight:900;">
+        ★
+      </div>
+    `,
+  });
+}
+
 export default function RadarMap({
   participants,
   currentUserId,
+  destination = null,
+  isRoadCaptain = false,
+  pickDestinationMode = false,
+  onPickDestination,
+  onRouteInfo,
 }: RadarMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const hasFittedRef = useRef<boolean>(false);
+  const lastRouteKeyRef = useRef<string>("");
+
+  const pickModeRef = useRef<boolean>(false);
+  const onPickRef = useRef<((lat: number, lng: number) => void) | undefined>(
+    onPickDestination
+  );
+  const onRouteInfoRef = useRef<((info: RouteMetrics | null) => void) | undefined>(
+    onRouteInfo
+  );
+
+  pickModeRef.current = Boolean(isRoadCaptain && pickDestinationMode);
+  onPickRef.current = onPickDestination;
+  onRouteInfoRef.current = onRouteInfo;
 
   const locatedParticipants = useMemo(
     () => participants.filter((p) => p.lat !== null && p.lng !== null),
     [participants]
   );
+
+  const hasDestinationCoords = Boolean(
+    destination && destination.lat !== null && destination.lng !== null
+  );
+
+  // Tentukan titik asal rute: prioritas posisi user saat ini, fallback ke Road Captain atau rider pertama
+  const originCoords = useMemo(() => {
+    const me = locatedParticipants.find((p) => p.user_id === currentUserId);
+    if (me && me.lat !== null && me.lng !== null) {
+      return { lat: me.lat, lng: me.lng };
+    }
+    const rc = locatedParticipants.find((p) => p.role === "Road Captain");
+    if (rc && rc.lat !== null && rc.lng !== null) {
+      return { lat: rc.lat, lng: rc.lng };
+    }
+    const first = locatedParticipants[0];
+    if (first && first.lat !== null && first.lng !== null) {
+      return { lat: first.lat, lng: first.lng };
+    }
+    return null;
+  }, [locatedParticipants, currentUserId]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -103,18 +174,29 @@ export default function RadarMap({
       maxZoom: 19,
     }).addTo(map);
 
+    const routeGroup = L.layerGroup().addTo(map);
     const layerGroup = L.layerGroup().addTo(map);
     mapRef.current = map;
+    routeLayerRef.current = routeGroup;
     markersLayerRef.current = layerGroup;
+
+    map.on("click", (ev: L.LeafletMouseEvent) => {
+      if (!pickModeRef.current || !onPickRef.current) return;
+      const lat = Number(ev.latlng.lat.toFixed(6));
+      const lng = Number(ev.latlng.lng.toFixed(6));
+      onPickRef.current(lat, lng);
+    });
 
     return () => {
       map.remove();
       mapRef.current = null;
       markersLayerRef.current = null;
+      routeLayerRef.current = null;
       hasFittedRef.current = false;
     };
   }, []);
 
+  // Render marker peserta + pin tujuan akhir
   useEffect(() => {
     const map = mapRef.current;
     const layer = markersLayerRef.current;
@@ -123,12 +205,40 @@ export default function RadarMap({
     layer.clearLayers();
 
     const bounds: [number, number][] = [];
+
+    if (hasDestinationCoords && destination?.lat != null && destination?.lng != null) {
+      const destCoords: [number, number] = [destination.lat, destination.lng];
+      bounds.push(destCoords);
+      const destMarker = L.marker(destCoords, {
+        icon: buildDestinationIcon(),
+        zIndexOffset: 900,
+      });
+      destMarker.bindPopup(
+        `<div style="min-width:180px;font-family:system-ui,sans-serif;">
+          <div style="font-size:11px;font-weight:800;color:#FB923C;text-transform:uppercase;">Titik Tujuan Touring</div>
+          <div style="font-size:13px;font-weight:700;color:#FAFAFA;margin-top:2px;">${escapeHtml(
+            destination.name
+          )}</div>
+          <a href="https://www.google.com/maps/dir/?api=1&destination=${destination.lat},${destination.lng}&travelmode=driving" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px;font-size:11px;color:#60A5FA;font-weight:700;text-decoration:none;">Buka Rute Google Maps &rarr;</a>
+        </div>`,
+        { className: "ludo-dark-popup" }
+      );
+      destMarker.addTo(layer);
+    }
+
     for (const p of locatedParticipants) {
       if (p.lat === null || p.lng === null) continue;
       const coords: [number, number] = [p.lat, p.lng];
       bounds.push(coords);
 
       const isMe = currentUserId === p.user_id;
+      const hasArrived =
+        hasDestinationCoords &&
+        destination?.lat != null &&
+        destination?.lng != null &&
+        calculateDistanceMeters(p.lat, p.lng, destination.lat, destination.lng) <=
+          ARRIVAL_RADIUS_METERS;
+
       const marker = L.marker(coords, {
         icon: buildRiderIcon(p),
         zIndexOffset: p.is_sos
@@ -143,6 +253,10 @@ export default function RadarMap({
       const statusText = p.is_online
         ? `<span style="color:#4ADE80;font-weight:700;">● Online</span>`
         : `<span style="color:#F87171;font-weight:700;">● Offline</span>`;
+
+      const arrivedBadge = hasArrived
+        ? `<span style="margin-left:6px;padding:1px 6px;border-radius:6px;background:rgba(16,185,129,0.2);border:1px solid rgba(16,185,129,0.5);color:#6EE7B7;font-weight:700;font-size:10px;">✓ Sudah Sampai</span>`
+        : "";
 
       const sosBadge = p.is_sos
         ? `<div style="margin-top:6px;padding:4px 8px;border-radius:6px;background:rgba(239,68,68,0.2);border:1px solid rgba(239,68,68,0.6);color:#FCA5A5;font-weight:700;font-size:11px;">DARURAT: ${escapeHtml(
@@ -162,7 +276,7 @@ export default function RadarMap({
           </div>
           <div style="font-size:11px;color:#A1A1AA;margin-top:3px;">${escapeHtml(
             p.motor_type
-          )} • ${statusText}</div>
+          )} • ${statusText}${arrivedBadge}</div>
           <div style="font-size:11px;color:#71717A;margin-top:2px;">Update: ${escapeHtml(
             formatRelativeTime(p.updated_at)
           )}</div>
@@ -185,14 +299,114 @@ export default function RadarMap({
       }
       hasFittedRef.current = true;
     }
-  }, [locatedParticipants, currentUserId]);
+  }, [locatedParticipants, currentUserId, hasDestinationCoords, destination]);
+
+  // Fetch & render rute jalan terbaik (OSRM) dari posisi rider ke titik tujuan
+  useEffect(() => {
+    const routeLayer = routeLayerRef.current;
+    if (!routeLayer) return;
+
+    if (
+      !originCoords ||
+      !hasDestinationCoords ||
+      destination?.lat == null ||
+      destination?.lng == null
+    ) {
+      routeLayer.clearLayers();
+      lastRouteKeyRef.current = "";
+      onRouteInfoRef.current?.(null);
+      return;
+    }
+
+    // Bulatkan origin ~30m agar tidak spam OSRM setiap 2 detik saat berhenti
+    const oLat = Number(originCoords.lat.toFixed(4));
+    const oLng = Number(originCoords.lng.toFixed(4));
+    const dLat = Number(destination.lat.toFixed(6));
+    const dLng = Number(destination.lng.toFixed(6));
+    const key = `${oLat},${oLng}->${dLat},${dLng}`;
+
+    if (lastRouteKeyRef.current === key) return;
+    lastRouteKeyRef.current = key;
+
+    let cancelled = false;
+    const drawBestRoute = async () => {
+      try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${originCoords.lng},${originCoords.lat};${destination.lng},${destination.lat}?overview=full&geometries=geojson`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error("OSRM failed");
+        const json = await res.json();
+        const route = json?.routes?.[0];
+        const coords: [number, number][] | undefined =
+          route?.geometry?.coordinates?.map((pt: [number, number]) => [
+            pt[1],
+            pt[0],
+          ]);
+
+        if (cancelled) return;
+        routeLayer.clearLayers();
+
+        if (coords && coords.length > 1) {
+          L.polyline(coords, {
+            color: "#1D4ED8",
+            weight: 8,
+            opacity: 0.45,
+          }).addTo(routeLayer);
+          L.polyline(coords, {
+            color: "#38BDF8",
+            weight: 4.5,
+            opacity: 0.95,
+          }).addTo(routeLayer);
+
+          onRouteInfoRef.current?.({
+            distanceKm: Number((Number(route.distance ?? 0) / 1000).toFixed(1)),
+            durationMin: Math.max(1, Math.round(Number(route.duration ?? 0) / 60)),
+          });
+          return;
+        }
+        throw new Error("No coordinates");
+      } catch {
+        if (cancelled) return;
+        routeLayer.clearLayers();
+        L.polyline(
+          [
+            [originCoords.lat, originCoords.lng],
+            [destination.lat as number, destination.lng as number],
+          ],
+          {
+            color: "#FB923C",
+            weight: 3.5,
+            dashArray: "8, 8",
+            opacity: 0.85,
+          }
+        ).addTo(routeLayer);
+        const meters = calculateDistanceMeters(
+          originCoords.lat,
+          originCoords.lng,
+          destination.lat as number,
+          destination.lng as number
+        );
+        onRouteInfoRef.current?.({
+          distanceKm: Number((meters / 1000).toFixed(1)),
+          durationMin: Math.max(1, Math.round((meters / 1000 / 45) * 60)),
+        });
+      }
+    };
+
+    void drawBestRoute();
+    return () => {
+      cancelled = true;
+    };
+  }, [originCoords, hasDestinationCoords, destination]);
 
   const handleFitAll = () => {
     const map = mapRef.current;
-    if (!map || locatedParticipants.length === 0) return;
+    if (!map) return;
     const bounds: [number, number][] = locatedParticipants
       .filter((p) => p.lat !== null && p.lng !== null)
       .map((p) => [p.lat as number, p.lng as number]);
+    if (destination?.lat != null && destination?.lng != null) {
+      bounds.push([destination.lat, destination.lng]);
+    }
     if (bounds.length === 1) {
       map.setView(bounds[0], 15);
     } else if (bounds.length > 1) {
@@ -201,14 +415,28 @@ export default function RadarMap({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-zinc-800 bg-obsidian-950">
+    <div
+      className={`relative overflow-hidden rounded-2xl border bg-obsidian-950 ${
+        isRoadCaptain && pickDestinationMode
+          ? "border-orange-500 ring-2 ring-orange-500/40"
+          : "border-zinc-800"
+      }`}
+    >
       <div
         ref={containerRef}
-        className="h-[360px] w-full sm:h-[440px]"
+        className={`h-[360px] w-full sm:h-[440px] ${
+          isRoadCaptain && pickDestinationMode ? "cursor-crosshair" : ""
+        }`}
         aria-label="Peta Live Radar Rombongan"
       />
 
-      {locatedParticipants.length > 0 && (
+      {isRoadCaptain && pickDestinationMode && (
+        <div className="pointer-events-none absolute left-3 top-3 z-[400] rounded-xl border border-orange-500/60 bg-orange-600/95 px-3 py-1.5 text-xs font-bold text-white shadow-lg">
+          Ketuk titik lokasi tujuan akhir di peta
+        </div>
+      )}
+
+      {(locatedParticipants.length > 0 || hasDestinationCoords) && (
         <button
           type="button"
           onClick={handleFitAll}
@@ -219,15 +447,14 @@ export default function RadarMap({
         </button>
       )}
 
-      {locatedParticipants.length === 0 && (
+      {locatedParticipants.length === 0 && !hasDestinationCoords && (
         <div className="pointer-events-none absolute inset-0 z-[350] flex items-center justify-center bg-obsidian-950/60 p-4 text-center backdrop-blur-[1px]">
           <div className="max-w-xs rounded-2xl border border-zinc-800 bg-obsidian-900/95 p-4 shadow-xl">
             <p className="text-sm font-semibold text-zinc-200">
               Menunggu Koordinat GPS Rombongan
             </p>
             <p className="mt-1 text-xs text-zinc-400">
-              Izinkan akses lokasi pada browser Anda agar posisi tampil di peta
-              secara otomatis setiap 5 detik.
+              Izinkan akses lokasi pada aplikasi Anda agar posisi tampil di peta secara otomatis setiap 2 detik.
             </p>
           </div>
         </div>

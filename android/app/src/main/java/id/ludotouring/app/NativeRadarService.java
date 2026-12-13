@@ -97,7 +97,10 @@ public class NativeRadarService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-            prefs.edit().putBoolean("enabled", false).apply();
+            prefs.edit()
+                    .putBoolean("enabled", false)
+                    .putBoolean("stopped_manually", true)
+                    .apply();
             stopSelfCleanly();
             return START_NOT_STICKY;
         }
@@ -114,7 +117,10 @@ public class NativeRadarService extends Service {
                 serverUrl = extraUrl.trim().replaceAll("/+$", "");
                 prefs.edit().putString("server_url", serverUrl).apply();
             }
-            prefs.edit().putBoolean("enabled", true).apply();
+            prefs.edit()
+                    .putBoolean("enabled", true)
+                    .putBoolean("stopped_manually", false)
+                    .apply();
         } else {
             if (!prefs.getBoolean("enabled", false)) {
                 stopSelfCleanly();
@@ -188,17 +194,32 @@ public class NativeRadarService extends Service {
         Intent launchIntent = getPackageManager().getLaunchIntentForPackage(getPackageName());
         PendingIntent pendingIntent = null;
         if (launchIntent != null) {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            launchIntent.putExtra("from_radar_notification", true);
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
             pendingIntent = PendingIntent.getActivity(this, 0, launchIntent, piFlags);
         }
 
+        Intent stopIntent = new Intent(this, NativeRadarService.class);
+        stopIntent.setAction(ACTION_STOP);
+        PendingIntent stopPendingIntent = PendingIntent.getService(
+                this,
+                101,
+                stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("Ludo Touring Radar Aktif")
-                .setContentText("Mengirim koordinat GPS ke rombongan meski layar mati.")
+                .setContentText("Ketuk untuk opsi Akhiri Radar Touring.")
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setOngoing(true)
-                .setPriority(NotificationCompat.PRIORITY_LOW);
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .addAction(
+                        android.R.drawable.ic_menu_close_clear_cancel,
+                        "Akhiri Radar Touring",
+                        stopPendingIntent
+                );
 
         if (pendingIntent != null) {
             builder.setContentIntent(pendingIntent);

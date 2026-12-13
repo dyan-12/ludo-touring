@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -64,12 +65,17 @@ public class NativeRadarPlugin extends Plugin {
             ignoringBattery = pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
         }
 
+        SharedPreferences prefs = ctx.getSharedPreferences(NativeRadarService.PREFS_NAME, Context.MODE_PRIVATE);
+        boolean stoppedManually = prefs.getBoolean("stopped_manually", false);
+
         JSObject res = new JSObject();
         res.put("fineLocation", fine);
         res.put("backgroundLocation", bg);
         res.put("notifications", notif);
         res.put("ignoringBatteryOptimizations", ignoringBattery);
         res.put("serviceRunning", NativeRadarService.isRunning);
+        res.put("stoppedManually", stoppedManually);
+        res.put("notificationTapped", MainActivity.consumeNotificationTap());
         res.put("sdkInt", Build.VERSION.SDK_INT);
         return res;
     }
@@ -122,6 +128,11 @@ public class NativeRadarPlugin extends Plugin {
     public void stopTracking(PluginCall call) {
         Context ctx = getContext();
         try {
+            SharedPreferences prefs = ctx.getSharedPreferences(NativeRadarService.PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit()
+                    .putBoolean("enabled", false)
+                    .putBoolean("stopped_manually", true)
+                    .apply();
             Intent intent = new Intent(ctx, NativeRadarService.class);
             intent.setAction(NativeRadarService.ACTION_STOP);
             ctx.startService(intent);

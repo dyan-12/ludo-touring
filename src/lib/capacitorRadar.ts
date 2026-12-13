@@ -29,6 +29,8 @@ export interface NativeRadarPermissionStatus {
   notifications: boolean;
   ignoringBatteryOptimizations: boolean;
   serviceRunning: boolean;
+  stoppedManually?: boolean;
+  notificationTapped?: boolean;
   sdkInt?: number;
 }
 

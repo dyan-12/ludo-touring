@@ -7,7 +7,6 @@ import {
   Compass,
   LogIn,
   LogOut,
-  MapPin,
   Menu,
   Navigation,
   Radio,
@@ -49,7 +48,6 @@ export function Navbar() {
   };
 
   const isHome = pathname === "/";
-  const isHub = pathname === "/hub";
   const isProfile = pathname === "/profile";
   const isAdmin = pathname === "/admin";
   const isTourDetail = pathname.startsWith("/tours/");
@@ -116,20 +114,6 @@ export function Navbar() {
               <Compass className="h-4 w-4" />
               Jadwal
             </Link>
-
-            {user && (
-              <Link
-                href="/hub"
-                className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium transition ${
-                  isHub
-                    ? "bg-emerald-500/15 text-emerald-300"
-                    : "text-zinc-300 hover:bg-obsidian-800 hover:text-white"
-                }`}
-              >
-                <MapPin className="h-4 w-4" />
-                Hub Pencari
-              </Link>
-            )}
 
             {userIsAdmin && (
               <Link
@@ -247,21 +231,6 @@ export function Navbar() {
                 Beranda & Jadwal Touring
               </Link>
 
-              {user && (
-                <Link
-                  href="/hub"
-                  onClick={() => setDrawerOpen(false)}
-                  className={`flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium ${
-                    isHub
-                      ? "bg-emerald-500/15 text-emerald-300"
-                      : "text-zinc-200 hover:bg-obsidian-800"
-                  }`}
-                >
-                  <MapPin className="h-4 w-4" />
-                  Hub Pencari (Lacak via Email)
-                </Link>
-              )}
-
               {userIsAdmin && (
                 <Link
                   href="/admin"
@@ -359,15 +328,7 @@ export function Navbar() {
         aria-label="Navigasi Utama Mobile"
         className="fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800/90 bg-obsidian-950/95 backdrop-blur-md md:hidden"
       >
-        <div
-          className={`grid ${
-            userIsAdmin
-              ? "grid-cols-5"
-              : user
-              ? "grid-cols-4"
-              : "grid-cols-3"
-          }`}
-        >
+        <div className={`grid ${userIsAdmin ? "grid-cols-4" : "grid-cols-3"}`}>
           <Link
             href="/"
             className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition ${
@@ -377,18 +338,6 @@ export function Navbar() {
             <Compass className="h-4.5 w-4.5" />
             <span>Jadwal</span>
           </Link>
-
-          {user && (
-            <Link
-              href="/hub"
-              className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition ${
-                isHub ? "text-emerald-400" : "text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              <MapPin className="h-4.5 w-4.5" />
-              <span>Hub Radar</span>
-            </Link>
-          )}
 
           {userIsAdmin && (
             <Link

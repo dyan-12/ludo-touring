@@ -49,6 +49,8 @@ interface TourSummaryInfo {
   date: string;
   meeting_point: string;
   destination: string;
+  dest_lat?: number | null;
+  dest_lng?: number | null;
   distance_km: number;
   status: string;
   created_by: number;
@@ -351,6 +353,28 @@ export default function TourDetailPage() {
           participants: nextParticipants,
           pending_participants: nextPending,
         };
+      });
+    },
+    [tourId]
+  );
+
+  const handleDestinationUpdated = useCallback(
+    (next: { destination: string; dest_lat: number; dest_lng: number }) => {
+      invalidateCacheByPrefix("tours:");
+      invalidateCacheByPrefix(`tour:${tourId}`);
+      setDetail((prev) => {
+        if (!prev) return prev;
+        const updated = {
+          ...prev,
+          tour: {
+            ...prev.tour,
+            destination: next.destination,
+            dest_lat: next.dest_lat,
+            dest_lng: next.dest_lng,
+          },
+        };
+        setCached(`tour:${tourId}`, updated);
+        return updated;
       });
     },
     [tourId]
@@ -720,6 +744,8 @@ export default function TourDetailPage() {
           currentUserId={user?.id ?? null}
           participants={participants}
           pendingParticipants={pendingList}
+          destLat={tour.dest_lat ?? null}
+          destLng={tour.dest_lng ?? null}
           onRoleUpdated={handleRoleUpdated}
           onVerificationHandled={handleVerificationHandled}
         />
@@ -730,10 +756,14 @@ export default function TourDetailPage() {
           tourId={tour.id}
           tourTitle={tour.title}
           tourCode={tour.tour_code}
+          destinationName={tour.destination}
+          destLat={tour.dest_lat ?? null}
+          destLng={tour.dest_lng ?? null}
           isJoined={isJoined}
           currentUserId={user?.id ?? null}
           participants={participants}
           onParticipantsSynced={handleParticipantsSynced}
+          onDestinationUpdated={handleDestinationUpdated}
         />
       )}
 

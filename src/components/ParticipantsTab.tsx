@@ -3,8 +3,10 @@
 import React, { useState } from "react";
 import { Check, Crown, Phone, ShieldAlert, UserCheck, UserCog, X } from "lucide-react";
 import {
+  ARRIVAL_RADIUS_METERS,
   ROLE_META,
   TOUR_ROLES,
+  calculateDistanceMeters,
   formatRelativeTime,
   type TourRole,
 } from "@/lib/constants";
@@ -34,6 +36,8 @@ interface ParticipantsTabProps {
   currentUserId: number | null;
   participants: ParticipantItem[];
   pendingParticipants?: ParticipantItem[];
+  destLat?: number | null;
+  destLng?: number | null;
   onRoleUpdated: (participantId: number, newRole: TourRole) => void;
   onVerificationHandled?: (
     participantId: number,
@@ -54,6 +58,8 @@ export function ParticipantsTab({
   currentUserId,
   participants,
   pendingParticipants = [],
+  destLat = null,
+  destLng = null,
   onRoleUpdated,
   onVerificationHandled,
 }: ParticipantsTabProps) {
@@ -207,6 +213,13 @@ export function ParticipantsTab({
             const roleMeta = ROLE_META[p.role as TourRole] ?? ROLE_META.Member;
             const isMe = currentUserId === p.user_id;
             const isRoadCaptain = p.role === "Road Captain";
+            const hasArrived =
+              destLat !== null &&
+              destLng !== null &&
+              p.lat !== null &&
+              p.lng !== null &&
+              calculateDistanceMeters(p.lat, p.lng, destLat, destLng) <=
+                ARRIVAL_RADIUS_METERS;
 
             return (
               <div
@@ -270,6 +283,11 @@ export function ParticipantsTab({
                         >
                           {p.is_online ? "Online" : "Offline"}
                         </span>
+                        {hasArrived && (
+                          <span className="ml-1.5 inline-flex items-center gap-0.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                            ✓ Sudah Sampai
+                          </span>
+                        )}
                       </p>
                     </div>
                   </div>

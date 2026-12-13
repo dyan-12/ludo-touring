@@ -3,7 +3,12 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { tourParticipants, tours, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { cleanText, isValidTourStatus, parsePositiveInt } from "@/lib/validators";
+import {
+  cleanText,
+  isValidTourStatus,
+  parseCoordinate,
+  parsePositiveInt,
+} from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +80,8 @@ export async function GET(req: Request) {
         date: tours.date,
         meeting_point: tours.meeting_point,
         destination: tours.destination,
+        dest_lat: tours.dest_lat,
+        dest_lng: tours.dest_lng,
         distance_km: tours.distance_km,
         status: tours.status,
         created_by: tours.created_by,
@@ -224,6 +231,14 @@ export async function POST(req: Request) {
     const title = cleanText(body?.title, 120);
     const meetingPoint = cleanText(body?.meeting_point, 160);
     const destination = cleanText(body?.destination, 160);
+    const destLat =
+      body?.dest_lat !== undefined && body?.dest_lat !== null && body?.dest_lat !== ""
+        ? parseCoordinate(body.dest_lat, -90, 90)
+        : null;
+    const destLng =
+      body?.dest_lng !== undefined && body?.dest_lng !== null && body?.dest_lng !== ""
+        ? parseCoordinate(body.dest_lng, -180, 180)
+        : null;
     const distanceKm = parsePositiveInt(body?.distance_km);
     const dateRaw = typeof body?.date === "string" ? body.date : "";
     const parsedDate = new Date(dateRaw);
@@ -273,6 +288,8 @@ export async function POST(req: Request) {
             date: parsedDate,
             meeting_point: meetingPoint,
             destination,
+            dest_lat: destLat,
+            dest_lng: destLng,
             distance_km: distanceKm,
             status,
             created_by: currentUser.id,
