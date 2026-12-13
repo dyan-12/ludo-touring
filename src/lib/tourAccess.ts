@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import {
   expenses,
   participationPayments,
+  personalExpenses,
   tourParticipants,
   tours,
   users,
@@ -179,6 +180,30 @@ export async function loadTourFinance(tourId: number) {
     .where(eq(participationPayments.tour_id, tourId))
     .orderBy(desc(participationPayments.created_at), desc(participationPayments.id));
 
+  const memberUser = alias(users, "member_user");
+  const creatorUser = alias(users, "creator_user");
+
+  const personalExpenseRows = await db
+    .select({
+      id: personalExpenses.id,
+      tour_id: personalExpenses.tour_id,
+      user_id: personalExpenses.user_id,
+      member_name: memberUser.name,
+      member_phone: memberUser.phone,
+      member_motor: memberUser.motor_type,
+      title: personalExpenses.title,
+      amount: personalExpenses.amount,
+      created_by: personalExpenses.created_by,
+      created_by_name: creatorUser.name,
+      created_at: personalExpenses.created_at,
+      updated_at: personalExpenses.updated_at,
+    })
+    .from(personalExpenses)
+    .innerJoin(memberUser, eq(personalExpenses.user_id, memberUser.id))
+    .innerJoin(creatorUser, eq(personalExpenses.created_by, creatorUser.id))
+    .where(eq(personalExpenses.tour_id, tourId))
+    .orderBy(desc(personalExpenses.created_at), desc(personalExpenses.id));
+
   const settlement = calculateSettlement(
     approved.map((p) => ({
       user_id: p.user_id,
@@ -193,6 +218,7 @@ export async function loadTourFinance(tourId: number) {
   return {
     expenses: expenseRows,
     contributions: contributionRows,
+    personal_expenses: personalExpenseRows,
     settlement,
   };
 }

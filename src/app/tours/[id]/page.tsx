@@ -37,6 +37,7 @@ import {
 } from "@/lib/constants";
 import type {
   ParticipationPaymentItem,
+  PersonalExpenseItem,
   SettlementExpense,
   SettlementSummary,
 } from "@/lib/settlements";
@@ -60,6 +61,7 @@ interface TourDetailData {
   pending_participants?: ParticipantItem[];
   expenses: SettlementExpense[];
   contributions?: ParticipationPaymentItem[];
+  personal_expenses?: PersonalExpenseItem[];
   settlement: SettlementSummary;
 }
 
@@ -147,6 +149,16 @@ export default function TourDetailPage() {
     user &&
       detail &&
       detail.participants.some((p) => p.user_id === user.id)
+  );
+  const myParticipant = useMemo(
+    () =>
+      user && detail
+        ? detail.participants.find((p) => p.user_id === user.id) ?? null
+        : null,
+    [user, detail]
+  );
+  const canManagePersonalExpenses = Boolean(
+    user && (user.role === "admin" || myParticipant?.role === "Bendahara")
   );
   const sosCount = useMemo(
     () => detail?.participants.filter((p) => p.is_sos).length ?? 0,
@@ -360,7 +372,8 @@ export default function TourDetailPage() {
     (
       nextExpenses: SettlementExpense[],
       nextContributions: ParticipationPaymentItem[],
-      nextSettlement: SettlementSummary
+      nextSettlement: SettlementSummary,
+      nextPersonalExpenses?: PersonalExpenseItem[]
     ) => {
       invalidateCacheByPrefix(`tour:${tourId}`);
       setDetail((prev) => {
@@ -369,6 +382,7 @@ export default function TourDetailPage() {
           ...prev,
           expenses: nextExpenses,
           contributions: nextContributions,
+          personal_expenses: nextPersonalExpenses ?? prev.personal_expenses,
           settlement: nextSettlement,
         };
         setCached(`tour:${tourId}`, next);
@@ -499,7 +513,14 @@ export default function TourDetailPage() {
     );
   }
 
-  const { tour, participants, expenses, contributions = [], settlement } = detail;
+  const {
+    tour,
+    participants,
+    expenses,
+    contributions = [],
+    personal_expenses = [],
+    settlement,
+  } = detail;
   const statusMeta =
     STATUS_META[tour.status as TourStatus] ?? STATUS_META.upcoming;
 
@@ -726,10 +747,12 @@ export default function TourDetailPage() {
           tourCreatorId={tour.created_by}
           isJoined={isJoined || isCreator}
           isCreator={isCreator}
+          canManagePersonal={canManagePersonalExpenses}
           currentUserId={user?.id ?? null}
           participants={participants}
           expenses={expenses}
           contributions={contributions}
+          personalExpenses={personal_expenses}
           settlement={settlement}
           onUpdated={handleFinanceUpdated}
         />

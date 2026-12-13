@@ -59,6 +59,7 @@ export async function GET(
       pending_participants: access.isCreatorOrAdmin ? pending : [],
       expenses: finance.expenses,
       contributions: finance.contributions,
+      personal_expenses: finance.personal_expenses,
       settlement: finance.settlement,
     });
   } catch (error) {

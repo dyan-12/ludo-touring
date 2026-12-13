@@ -219,7 +219,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const sendHeartbeat = async (lat: number, lng: number) => {
       const nowMs = Date.now();
-      if (nowMs - lastSentAtRef.current < 6000) return;
+      if (nowMs - lastSentAtRef.current < 2000) return;
       lastSentAtRef.current = nowMs;
       try {
         const isTourMapPath = window.location.pathname.startsWith("/tours/");
@@ -315,7 +315,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setRadarGpsState("Mencari sinyal");
         }
       },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
     );
 
     const periodicTimer = setInterval(() => {
@@ -325,7 +325,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           latestCoordsRef.current.lng
         );
       }
-    }, 10000);
+    }, 2000);
 
     return () => {
       navigator.geolocation.clearWatch(watchId);

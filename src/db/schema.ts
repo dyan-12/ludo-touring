@@ -20,6 +20,8 @@ export const users = pgTable("users", {
   role: text("role").notNull().default("member"),
   last_seen_at: timestamp("last_seen_at", { withTimezone: true }),
   last_map_at: timestamp("last_map_at", { withTimezone: true }),
+  lat: doublePrecision("lat"),
+  lng: doublePrecision("lng"),
   tracking_token: text("tracking_token").unique(),
   avatar_url: text("avatar_url"),
   created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -95,6 +97,23 @@ export const participationPayments = pgTable("participation_payments", {
   created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const personalExpenses = pgTable("personal_expenses", {
+  id: serial("id").primaryKey(),
+  tour_id: integer("tour_id")
+    .notNull()
+    .references(() => tours.id, { onDelete: "cascade" }),
+  user_id: integer("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  amount: integer("amount").notNull(),
+  created_by: integer("created_by")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const passwordResetOtps = pgTable("password_reset_otps", {
   id: serial("id").primaryKey(),
   user_id: integer("user_id")
@@ -112,4 +131,5 @@ export type TourRecord = typeof tours.$inferSelect;
 export type TourParticipantRecord = typeof tourParticipants.$inferSelect;
 export type ExpenseRecord = typeof expenses.$inferSelect;
 export type ParticipationPaymentRecord = typeof participationPayments.$inferSelect;
+export type PersonalExpenseRecord = typeof personalExpenses.$inferSelect;
 export type PasswordResetOtpRecord = typeof passwordResetOtps.$inferSelect;

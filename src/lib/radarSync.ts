@@ -19,8 +19,17 @@ export async function recordUserRadarLocation(params: {
     .update(users)
     .set(
       params.mapOpen
-        ? { last_seen_at: now, last_map_at: now }
-        : { last_seen_at: now }
+        ? {
+            last_seen_at: now,
+            last_map_at: now,
+            lat: params.lat,
+            lng: params.lng,
+          }
+        : {
+            last_seen_at: now,
+            lat: params.lat,
+            lng: params.lng,
+          }
     )
     .where(eq(users.id, params.userId));
 

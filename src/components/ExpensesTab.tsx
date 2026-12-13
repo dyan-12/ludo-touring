@@ -7,17 +7,22 @@ import {
   Check,
   Copy,
   MessageCircle,
+  Pencil,
   PlusCircle,
   Receipt,
   Trash2,
+  User,
   UserCheck,
   Wallet,
+  X,
 } from "lucide-react";
 import { formatDateTimeID, formatRupiah } from "@/lib/constants";
 import {
   buildExpenseWhatsAppText,
   buildMemberWhatsAppText,
+  buildPersonalExpenseWhatsAppText,
   type ParticipationPaymentItem,
+  type PersonalExpenseItem,
   type SettlementExpense,
   type SettlementSummary,
 } from "@/lib/settlements";
@@ -34,15 +39,18 @@ interface ExpensesTabProps {
   tourCreatorId: number;
   isJoined: boolean;
   isCreator: boolean;
+  canManagePersonal?: boolean;
   currentUserId: number | null;
   participants: ParticipantItem[];
   expenses: SettlementExpense[];
   contributions: ParticipationPaymentItem[];
+  personalExpenses?: PersonalExpenseItem[];
   settlement: SettlementSummary;
   onUpdated: (
     nextExpenses: SettlementExpense[],
     nextContributions: ParticipationPaymentItem[],
-    nextSettlement: SettlementSummary
+    nextSettlement: SettlementSummary,
+    nextPersonalExpenses?: PersonalExpenseItem[]
   ) => void;
 }
 
@@ -55,17 +63,19 @@ export function ExpensesTab({
   tourCreatorId,
   isJoined,
   isCreator,
+  canManagePersonal = false,
   currentUserId,
   participants,
   expenses,
   contributions,
+  personalExpenses = [],
   settlement,
   onUpdated,
 }: ExpensesTabProps) {
   const { showToast, confirmAction } = useApp();
-  const [formMode, setFormMode] = useState<"expense" | "participation">(
-    "expense"
-  );
+  const [formMode, setFormMode] = useState<
+    "expense" | "participation" | "personal"
+  >("expense");
 
   // State Catat Pengeluaran Baru
   const [title, setTitle] = useState("");
@@ -86,6 +96,23 @@ export function ExpensesTab({
   });
   const [contribAmount, setContribAmount] = useState("");
   const [contribNote, setContribNote] = useState("");
+
+  // State Pengeluaran Pribadi (per member)
+  const [personalUserId, setPersonalUserId] = useState<string>(
+    participants[0]?.user_id
+      ? String(participants[0].user_id)
+      : currentUserId
+      ? String(currentUserId)
+      : ""
+  );
+  const [personalTitle, setPersonalTitle] = useState("");
+  const [personalAmount, setPersonalAmount] = useState("");
+  const [editingPersonalId, setEditingPersonalId] = useState<number | null>(
+    null
+  );
+  const [editPersonalTitle, setEditPersonalTitle] = useState("");
+  const [editPersonalAmount, setEditPersonalAmount] = useState("");
+  const [editPersonalUserId, setEditPersonalUserId] = useState<string>("");
 
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -337,6 +364,205 @@ export function ExpensesTab({
     window.open(url, "_blank", "noopener,noreferrer");
   };
 
+  const handleAddPersonalExpense = async (
+    e: React.FormEvent<HTMLFormElement>
+  ) => {
+    e.preventDefault();
+    if (!canManagePersonal || submitting) return;
+
+    const targetUserId = Number(personalUserId || participants[0]?.user_id);
+    const parsedAmount = Number(personalAmount.replace(/[^0-9]/g, ""));
+    if (!targetUserId || !personalTitle.trim() || !parsedAmount || parsedAmount <= 0) {
+      showToast(
+        "Pilih member, isi keperluan pribadi, dan nominal yang valid.",
+        "warning"
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/tours/${tourId}/personal-expenses`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          user_id: targetUserId,
+          title: personalTitle.trim(),
+          amount: parsedAmount,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data?.error ?? "Gagal mencatat pengeluaran pribadi.", "error");
+        return;
+      }
+
+      onUpdated(
+        data.finance.expenses,
+        data.finance.contributions,
+        data.finance.settlement,
+        data.finance.personal_expenses
+      );
+      setPersonalTitle("");
+      setPersonalAmount("");
+      showToast("Pengeluaran pribadi member berhasil dicatat!", "success");
+    } catch {
+      showToast("Koneksi gagal saat menyimpan pengeluaran pribadi.", "error");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSaveEditPersonal = async (itemId: number) => {
+    if (!canManagePersonal || submitting) return;
+    const parsedAmount = Number(editPersonalAmount.replace(/[^0-9]/g, ""));
+    if (!editPersonalTitle.trim() || !parsedAmount || parsedAmount <= 0) {
+      showToast("Isi keterangan & nominal pengeluaran pribadi yang valid.", "warning");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch(
+        `/api/tours/${tourId}/personal-expenses/${itemId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            user_id: Number(editPersonalUserId),
+            title: editPersonalTitle.trim(),
+            amount: parsedAmount,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data?.error ?? "Gagal memperbarui pengeluaran pribadi.", "error");
+        return;
+      }
+      onUpdated(
+        data.finance.expenses,
+        data.finance.contributions,
+        data.finance.settlement,
+        data.finance.personal_expenses
+      );
+      setEditingPersonalId(null);
+      showToast("Pengeluaran pribadi berhasil diperbarui.", "success");
+    } catch {
+      showToast("Koneksi gagal saat mengedit pengeluaran pribadi.", "error");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeletePersonal = async (item: PersonalExpenseItem) => {
+    if (!canManagePersonal || deletingId !== null) return;
+    const ok = await confirmAction({
+      title: "Hapus Pengeluaran Pribadi?",
+      description: `Hapus catatan pribadi "${item.title}" milik ${item.member_name} (${formatRupiah(
+        item.amount
+      )})?`,
+      confirmLabel: "Hapus",
+      danger: true,
+    });
+    if (!ok) return;
+
+    setDeletingId(`per-${item.id}`);
+    try {
+      const res = await fetch(
+        `/api/tours/${tourId}/personal-expenses/${item.id}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data?.error ?? "Gagal menghapus pengeluaran pribadi.", "error");
+        return;
+      }
+      onUpdated(
+        data.finance.expenses,
+        data.finance.contributions,
+        data.finance.settlement,
+        data.finance.personal_expenses
+      );
+      showToast("Catatan pengeluaran pribadi dihapus.", "info");
+    } catch {
+      showToast("Koneksi gagal saat menghapus pengeluaran pribadi.", "error");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleSharePersonalMember = (memberUserId: number, viaCopy = false) => {
+    const items = personalExpenses.filter((p) => p.user_id === memberUserId);
+    if (items.length === 0) return;
+    const first = items[0];
+    const text = buildPersonalExpenseWhatsAppText({
+      tour: {
+        title: tourTitle,
+        tour_code: tourCode,
+        destination,
+        date: tourDate,
+      },
+      memberName: first.member_name,
+      memberMotor: first.member_motor,
+      items,
+    });
+
+    if (viaCopy) {
+      navigator.clipboard
+        .writeText(text)
+        .then(() => {
+          setCopiedKey(`personal-${memberUserId}`);
+          showToast(
+            `Catatan pribadi ${first.member_name} disalin!`,
+            "success"
+          );
+          setTimeout(() => setCopiedKey(null), 2000);
+        })
+        .catch(() => showToast("Gagal menyalin catatan.", "error"));
+      return;
+    }
+
+    const waTarget = normalizeWhatsAppTarget(first.member_phone);
+    const url = waTarget
+      ? `https://wa.me/${waTarget}?text=${encodeURIComponent(text)}`
+      : `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+
+  const personalGroups = useMemo(() => {
+    const grouped = new Map<
+      number,
+      {
+        user_id: number;
+        member_name: string;
+        member_motor: string;
+        member_phone: string;
+        total: number;
+        items: PersonalExpenseItem[];
+      }
+    >();
+
+    for (const item of personalExpenses) {
+      const existing = grouped.get(item.user_id);
+      if (existing) {
+        existing.total += item.amount;
+        existing.items.push(item);
+      } else {
+        grouped.set(item.user_id, {
+          user_id: item.user_id,
+          member_name: item.member_name,
+          member_motor: item.member_motor,
+          member_phone: item.member_phone,
+          total: item.amount,
+          items: [item],
+        });
+      }
+    }
+
+    return Array.from(grouped.values());
+  }, [personalExpenses]);
+
   return (
     <div className="space-y-5">
       {/* Grid 3 Kolom Metrik Patungan */}
@@ -432,6 +658,19 @@ export function ExpensesTab({
               <Banknote className="h-4 w-4" />
               Bayar Partisipasi
             </button>
+
+            <button
+              type="button"
+              onClick={() => setFormMode("personal")}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition sm:text-sm ${
+                formMode === "personal"
+                  ? "bg-violet-600 text-white shadow-lg"
+                  : "border border-violet-500/40 bg-violet-500/10 text-violet-300 hover:bg-violet-500/20"
+              }`}
+            >
+              <User className="h-4 w-4" />
+              Pengeluaran Pribadi
+            </button>
           </div>
 
           {formMode === "expense" ? (
@@ -496,7 +735,7 @@ export function ExpensesTab({
                 </button>
               </div>
             </form>
-          ) : (
+          ) : formMode === "participation" ? (
             <form
               onSubmit={handleAddContribution}
               className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-12"
@@ -574,6 +813,75 @@ export function ExpensesTab({
                 </button>
               </div>
             </form>
+          ) : canManagePersonal ? (
+            <form
+              onSubmit={handleAddPersonalExpense}
+              className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-12"
+            >
+              <div className="sm:col-span-3">
+                <label className="mb-1 block text-[11px] font-semibold text-zinc-400">
+                  Pilih Member (Satu per Satu)
+                </label>
+                <select
+                  value={
+                    personalUserId ||
+                    (participants[0]?.user_id ? String(participants[0].user_id) : "")
+                  }
+                  onChange={(e) => setPersonalUserId(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-2.5 py-2 text-sm text-white focus:border-violet-500 focus:outline-none"
+                >
+                  {participants.map((p) => (
+                    <option key={p.user_id} value={p.user_id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-5">
+                <label className="mb-1 block text-[11px] font-semibold text-zinc-400">
+                  Pengeluaran Pribadi Member
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={personalTitle}
+                  onChange={(e) => setPersonalTitle(e.target.value)}
+                  placeholder="Contoh: Bensin Pribadi / Rokok / Camilan"
+                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-violet-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-[11px] font-semibold text-zinc-400">
+                  Nominal (Rp)
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={100}
+                  step={100}
+                  value={personalAmount}
+                  onChange={(e) => setPersonalAmount(e.target.value)}
+                  placeholder="35000"
+                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-violet-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-end sm:col-span-2">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full rounded-xl bg-violet-600 px-3 py-2 text-sm font-bold text-white transition hover:bg-violet-500 disabled:opacity-50"
+                >
+                  {submitting ? "Simpan..." : "Catat Pribadi"}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="mt-3 rounded-xl border border-violet-500/30 bg-violet-500/5 px-3.5 py-2.5 text-xs text-violet-200">
+              Hanya <strong>Admin</strong> atau <strong>Bendahara</strong> touring yang dapat menambah, mengedit, dan menghapus catatan pengeluaran pribadi member.
+            </div>
           )}
         </div>
       ) : (
@@ -714,6 +1022,205 @@ export function ExpensesTab({
             );
           })}
         </div>
+      </div>
+
+      {/* Catatan Pengeluaran Pribadi Per Member (Kelola Admin & Bendahara + Share WA) */}
+      <div className="rounded-2xl border border-violet-500/30 bg-obsidian-900 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-bold text-white">
+              <User className="h-4 w-4 text-violet-400" />
+              Pengeluaran Pribadi Per Member
+            </h3>
+            <p className="mt-0.5 text-[11px] text-zinc-400">
+              Dicatat terpisah per rider (tidak masuk hitungan bagi rata rombongan). Dikelola oleh Admin &amp; Bendahara.
+            </p>
+          </div>
+          <span className="rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-xs font-bold text-violet-300">
+            {personalExpenses.length} catatan
+          </span>
+        </div>
+
+        {personalGroups.length === 0 ? (
+          <p className="mt-3 rounded-xl border border-dashed border-zinc-800 py-5 text-center text-xs text-zinc-400">
+            Belum ada catatan pengeluaran pribadi member pada touring ini.
+          </p>
+        ) : (
+          <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+            {personalGroups.map((group) => (
+              <div
+                key={group.user_id}
+                className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-obsidian-950 p-3.5"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2 border-b border-zinc-800/80 pb-2.5">
+                    <div>
+                      <p className="text-sm font-bold text-white">
+                        {group.member_name}
+                      </p>
+                      <p className="text-[11px] text-zinc-400">
+                        {group.member_motor}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <span className="block text-[10px] uppercase tracking-wider text-zinc-500">
+                        Total Pribadi
+                      </span>
+                      <span className="font-mono text-sm font-extrabold text-violet-300">
+                        {formatRupiah(group.total)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 space-y-2">
+                    {group.items.map((item) => {
+                      const isEditing = editingPersonalId === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-lg border border-zinc-800/80 bg-obsidian-900/70 px-2.5 py-2 text-xs"
+                        >
+                          {isEditing ? (
+                            <div className="space-y-2">
+                              <select
+                                value={editPersonalUserId}
+                                onChange={(e) =>
+                                  setEditPersonalUserId(e.target.value)
+                                }
+                                className="w-full rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1.5 text-xs text-white"
+                              >
+                                {participants.map((p) => (
+                                  <option key={p.user_id} value={p.user_id}>
+                                    {p.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <div className="flex gap-1.5">
+                                <input
+                                  type="text"
+                                  value={editPersonalTitle}
+                                  onChange={(e) =>
+                                    setEditPersonalTitle(e.target.value)
+                                  }
+                                  className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-xs text-white"
+                                />
+                                <input
+                                  type="number"
+                                  value={editPersonalAmount}
+                                  onChange={(e) =>
+                                    setEditPersonalAmount(e.target.value)
+                                  }
+                                  className="w-24 rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-xs text-white"
+                                />
+                              </div>
+                              <div className="flex justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPersonalId(null)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2 py-1 text-[11px] text-zinc-300"
+                                >
+                                  <X className="h-3 w-3" />
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={submitting}
+                                  onClick={() =>
+                                    void handleSaveEditPersonal(item.id)
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1 text-[11px] font-bold text-white"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  Simpan
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="truncate font-semibold text-zinc-100">
+                                  {item.title}
+                                </p>
+                                <p className="text-[10px] text-zinc-500">
+                                  Oleh {item.created_by_name} •{" "}
+                                  {formatDateTimeID(item.created_at)}
+                                </p>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <span className="font-mono font-bold text-violet-300">
+                                  {formatRupiah(item.amount)}
+                                </span>
+                                {canManagePersonal && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingPersonalId(item.id);
+                                        setEditPersonalTitle(item.title);
+                                        setEditPersonalAmount(
+                                          String(item.amount)
+                                        );
+                                        setEditPersonalUserId(
+                                          String(item.user_id)
+                                        );
+                                      }}
+                                      aria-label="Edit pengeluaran pribadi"
+                                      className="rounded-md p-1 text-zinc-400 hover:bg-violet-500/15 hover:text-violet-300"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={deletingId === `per-${item.id}`}
+                                      onClick={() =>
+                                        void handleDeletePersonal(item)
+                                      }
+                                      aria-label="Hapus pengeluaran pribadi"
+                                      className="rounded-md p-1 text-zinc-400 hover:bg-red-500/15 hover:text-red-400"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="mt-3 flex items-center gap-2 border-t border-zinc-800/80 pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSharePersonalMember(group.user_id, false)
+                    }
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600/90 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-emerald-500"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    Share ke WA {group.member_name.split(" ")[0]}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSharePersonalMember(group.user_id, true)
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-900 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800"
+                  >
+                    {copiedKey === `personal-${group.user_id}` ? (
+                      <Check className="h-3 w-3 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    Salin
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Dua Kolom: Log Nota & Rekomendasi Transfer Pelunasan */}

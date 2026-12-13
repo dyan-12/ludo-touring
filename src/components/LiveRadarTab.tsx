@@ -60,6 +60,7 @@ export function LiveRadarTab({
 
   const [sosModalOpen, setSosModalOpen] = useState<boolean>(false);
   const [selectedPreset, setSelectedPreset] = useState<string>(SOS_PRESETS[0]);
+  const [customIssue, setCustomIssue] = useState<string>("");
   const [customNote, setCustomNote] = useState<string>("");
   const [sendingSos, setSendingSos] = useState<boolean>(false);
 
@@ -146,7 +147,7 @@ export function LiveRadarTab({
     }
   }, [isJoined, getBrowserCoords, tourId, fetchRadarParticipants]);
 
-  // Sinkronisasi otomatis setiap 5 detik saat layar Live Radar dibuka
+  // Sinkronisasi otomatis setiap 2 detik saat layar Live Radar dibuka
   useEffect(() => {
     if (isJoined) {
       fetch("/api/presence", {
@@ -170,7 +171,7 @@ export function LiveRadarTab({
       } else {
         void fetchRadarParticipants();
       }
-    }, 5000);
+    }, 2000);
 
     return () => clearInterval(interval);
   }, [radarActive, isJoined, pushMyLocation, fetchRadarParticipants]);
@@ -179,12 +180,19 @@ export function LiveRadarTab({
     e.preventDefault();
     if (!isJoined || sendingSos) return;
 
+    const issueLabel =
+      selectedPreset === "__CUSTOM__" ? customIssue.trim() : selectedPreset;
+    if (!issueLabel) {
+      showToast("Tulis jenis kendala Anda terlebih dahulu.", "error");
+      return;
+    }
+
     setSendingSos(true);
     try {
       const coords = await getBrowserCoords();
       const message = customNote.trim()
-        ? `${selectedPreset} - ${customNote.trim()}`
-        : selectedPreset;
+        ? `${issueLabel} - ${customNote.trim()}`
+        : issueLabel;
 
       const payload: {
         is_sos: boolean;
@@ -346,7 +354,7 @@ export function LiveRadarTab({
               />
               <span className="text-sm font-bold text-white">
                 {radarActive
-                  ? "Live Radar Aktif (Auto 5 Detik)"
+                  ? "Live Radar Aktif (Auto 2 Detik)"
                   : "Live Radar Dijeda"}
               </span>
             </div>
@@ -457,15 +465,23 @@ export function LiveRadarTab({
       {/* Info Mode Background Layar Mati */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-orange-500/30 bg-obsidian-900/90 px-4 py-3 text-xs">
         <span className="text-zinc-300">
-          Mau GPS tetap aktif saat layar HP mati atau aplikasi ditutup? Gunakan{" "}
-          <strong>APK Android</strong> atau <strong>OwnTracks iPhone</strong>.
+          Mau GPS tetap aktif saat layar HP dimatikan atau aplikasi ditutup? Gunakan{" "}
+          <strong>APK Android</strong> atau <strong>OwnTracks iPhone</strong>, atau pantau lewat <strong>Hub Pencari</strong>.
         </span>
-        <Link
-          href="/profile#background-radar"
-          className="rounded-xl bg-orange-500/15 px-3 py-1.5 font-bold text-orange-300 transition hover:bg-orange-500 hover:text-white"
-        >
-          Atur Background GPS &rarr;
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/hub"
+            className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 font-bold text-emerald-300 transition hover:bg-emerald-500 hover:text-white"
+          >
+            Buka Hub Pencari
+          </Link>
+          <Link
+            href="/profile#background-radar"
+            className="rounded-xl bg-orange-500/15 px-3 py-1.5 font-bold text-orange-300 transition hover:bg-orange-500 hover:text-white"
+          >
+            Atur Background GPS &rarr;
+          </Link>
+        </div>
       </div>
 
       {/* Modal Pilih Kendala SOS */}
@@ -519,7 +535,32 @@ export function LiveRadarTab({
                       </button>
                     );
                   })}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPreset("__CUSTOM__")}
+                    className={`col-span-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition ${
+                      selectedPreset === "__CUSTOM__"
+                        ? "border-red-500 bg-red-500/20 text-red-200"
+                        : "border-zinc-700 bg-obsidian-950 text-zinc-300 hover:border-zinc-600"
+                    }`}
+                  >
+                    + Ketik Jenis Kendala Sendiri
+                  </button>
                 </div>
+
+                {selectedPreset === "__CUSTOM__" && (
+                  <div className="mt-2.5">
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={customIssue}
+                      onChange={(e) => setCustomIssue(e.target.value)}
+                      placeholder="Tulis kendala Anda (contoh: Rantai Putus / Kampas Rem Habis)"
+                      className="w-full rounded-xl border border-red-500/60 bg-obsidian-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-red-500 focus:outline-none"
+                    />
+                  </div>
+                )}
               </div>
 
               <div>

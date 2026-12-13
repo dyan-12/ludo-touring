@@ -250,6 +250,48 @@ export function buildMemberWhatsAppText(params: {
   return lines.join("\n");
 }
 
+export interface PersonalExpenseItem {
+  id: number;
+  tour_id: number;
+  user_id: number;
+  member_name: string;
+  member_phone: string;
+  member_motor: string;
+  title: string;
+  amount: number;
+  created_by: number;
+  created_by_name: string;
+  created_at: string | Date;
+  updated_at: string | Date;
+}
+
+export function buildPersonalExpenseWhatsAppText(params: {
+  tour: { title: string; tour_code: string; destination: string; date: string | Date };
+  memberName: string;
+  memberMotor: string;
+  items: PersonalExpenseItem[];
+}): string {
+  const { tour, memberName, memberMotor, items } = params;
+  const total = items.reduce((acc, item) => acc + item.amount, 0);
+  const lines: string[] = [
+    `*CATATAN PENGELUARAN PRIBADI — LUDO TOURING*`,
+    `Member: *${memberName}* (${memberMotor})`,
+    `Touring: ${tour.title} (${tour.tour_code})`,
+    `Tujuan: ${tour.destination}`,
+    `Tanggal: ${formatDateTimeID(tour.date)}`,
+    ``,
+    `*Daftar Pengeluaran Pribadi:*`,
+  ];
+
+  for (const item of items) {
+    lines.push(`- ${item.title}: *${formatRupiah(item.amount)}*`);
+  }
+
+  lines.push(``, `Total Pengeluaran Pribadi: *${formatRupiah(total)}*`);
+  lines.push(`Dikirim dari Ludo Touring (https://ludo-touring.vercel.app)`);
+  return lines.join("\n");
+}
+
 export function buildSosWhatsAppText(params: {
   tourTitle: string;
   tourCode: string;

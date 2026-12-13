@@ -3,6 +3,7 @@ export const TOUR_ROLES = [
   "Voorijder",
   "Sweeper",
   "Safety Officer",
+  "Bendahara",
   "Member",
 ] as const;
 
@@ -41,6 +42,11 @@ export const ROLE_META: Record<
     badgeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40",
     shortLabel: "SO",
     markerColor: "#10B981",
+  },
+  Bendahara: {
+    badgeClass: "bg-violet-500/15 text-violet-300 border-violet-500/40",
+    shortLabel: "BD",
+    markerColor: "#8B5CF6",
   },
   Member: {
     badgeClass: "bg-zinc-700/40 text-zinc-200 border-zinc-600/60",
