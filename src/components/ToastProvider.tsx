@@ -206,7 +206,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     pingPresence();
     const timer = setInterval(pingPresence, 20000);
-    return () => clearInterval(timer);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        pingPresence();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [user]);
 
   // Pelacak Lokasi Global: Native Background Geolocation di Android APK, atau Web Geolocation di browser
@@ -255,7 +264,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               "Posisi rombongan terus dikirim meski layar HP mati.",
             requestPermissions: true,
             stale: false,
-            distanceFilter: 15,
+            distanceFilter: 0,
           },
           (location, error) => {
             if (cancelled) return;
@@ -287,8 +296,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setRadarGpsState("Gagal Background GPS");
         });
 
+      const apkPeriodicTimer = setInterval(() => {
+        if (latestCoordsRef.current) {
+          void sendHeartbeat(
+            latestCoordsRef.current.lat,
+            latestCoordsRef.current.lng
+          );
+        }
+      }, 2000);
+
       return () => {
         cancelled = true;
+        clearInterval(apkPeriodicTimer);
         if (watcherId) {
           void bgPlugin.removeWatcher({ id: watcherId });
         }
