@@ -130,10 +130,11 @@
 - **Target Produksi:** `https://ludo-touring.vercel.app` (PWA / Mobile-First Dark Mode oranye-merah).
 
 ### Skema Kolom Database Terkini
-- `users`: `id`, `name`, `username` (UNIQUE), `email` (UNIQUE), `password_hash`, `motor_type`, `phone`, `role` (`admin` / `member`), `last_seen_at`, `last_map_at`, `tracking_token` (UNIQUE), `created_at`
+- `users`: `id`, `name`, `username` (UNIQUE), `email` (UNIQUE), `password_hash`, `motor_type`, `phone`, `role` (`admin` / `member`), `last_seen_at`, `last_map_at`, `tracking_token` (UNIQUE), `avatar_url`, `created_at`
 - `tours`: `id`, `tour_code`, `title`, `date`, `meeting_point`, `destination`, `distance_km`, `status`, `created_by`, `created_at`
-- `tour_participants`: `id`, `tour_id`, `user_id`, `role`, `lat`, `lng`, `is_sos`, `sos_message`, `updated_at`
+- `tour_participants`: `id`, `tour_id`, `user_id`, `role`, `approval_status` (`pending` / `approved` / `rejected`), `lat`, `lng`, `is_sos`, `sos_message`, `updated_at`
 - `expenses`: `id`, `tour_id`, `title`, `amount`, `paid_by`, `created_at`
+- `participation_payments`: `id`, `tour_id`, `from_user_id`, `to_user_id`, `amount`, `note`, `created_at`
 - `password_reset_otps`: `id`, `user_id`, `channel` (`email` / `whatsapp`), `otp_hash`, `expires_at`, `used_at`, `created_at`
 
 ### Logik Bisnis & Formula Hitung Terkini
@@ -150,3 +151,4 @@
 - `2026-12-11`: Penambahan Dashboard Admin (`/admin`), jam real-time sesuai lokasi perangkat (`DeviceClock`), login multi-identitas (`username`/`email`/`WA`) + alur Lupa Password OTP (`/forgot-password` + `password_reset_otps`), serta Global Continuous Radar (`/api/radar/heartbeat`) + Screen Wake Lock.
 - `2026-12-11`: Penambahan tombol Edit Member (modal edit lengkap) & indikator status `ONLINE` (saat membuka app / ikut touring / membuka map) di `/admin`, endpoint `/api/presence`, serta konfigurasi pengirim bot WA (`082171528874`) & reply-to Email (`akunadminkita@gmail.com`).
 - `2026-12-11`: Penambahan dukungan Background GPS 24/7 untuk Android (**Capacitor APK** + `@capacitor-community/background-geolocation` + GitHub Actions builder) dan iPhone (**OwnTracks HTTP / `.otrc`** & **Traccar Client** webhook dengan `users.tracking_token`).
+- `2026-12-13`: Penambahan middleware auth wajib mulai dari `/login`, marker peta foto profil/inisial + ring hijau/merah + ring luar biru Road Captain, tombol Bayar Partisipasi & rincian pengeluaran + share WA per member, pembatasan akses detail/radar khusus member terverifikasi, alur verifikasi Admin saat gabung rombongan, dan optimasi tap responsif tanpa delay.

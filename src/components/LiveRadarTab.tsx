@@ -437,23 +437,17 @@ export function LiveRadarTab({
       {/* Peta Leaflet */}
       <RadarMap participants={participants} currentUserId={currentUserId} />
 
-      {/* Legenda Peran di Peta */}
+      {/* Legenda Ring Peta */}
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-zinc-800/80 bg-obsidian-900/70 px-4 py-3 text-xs text-zinc-300">
-        <span className="font-semibold text-zinc-400">Kode Marker:</span>
+        <span className="font-semibold text-zinc-400">Legenda Marker:</span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-3 w-3 rounded-full bg-[#F97316]" /> RC (Road Captain)
+          <span className="h-3.5 w-3.5 rounded-full border-2 border-emerald-500 bg-obsidian-950" /> Ring Hijau (Online)
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-3 w-3 rounded-full bg-[#F59E0B]" /> VJ (Voorijder)
+          <span className="h-3.5 w-3.5 rounded-full border-2 border-red-500 bg-obsidian-950" /> Ring Merah (Offline)
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-3 w-3 rounded-full bg-[#38BDF8]" /> SW (Sweeper)
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-3 w-3 rounded-full bg-[#10B981]" /> SO (Safety Officer)
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-3 w-3 rounded-full bg-[#A1A1AA]" /> MB (Member)
+          <span className="h-3.5 w-3.5 rounded-full border-2 border-blue-500 bg-obsidian-950" /> Ring Luar Biru (Road Captain)
         </span>
         <span className="inline-flex items-center gap-1.5 text-red-300">
           <span className="h-3 w-3 rounded-full bg-red-600" /> SOS Darurat

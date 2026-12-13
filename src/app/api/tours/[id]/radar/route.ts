@@ -1,8 +1,12 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { tourParticipants, users } from "@/db/schema";
+import { tourParticipants } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
+import {
+  getTourAccessContext,
+  loadTourParticipantsDetailed,
+} from "@/lib/tourAccess";
 import { cleanText, parseCoordinate, parsePositiveInt } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
@@ -12,34 +16,30 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+      return NextResponse.json({ error: "Silakan login terlebih dahulu." }, { status: 401 });
+    }
+
     const tourId = parsePositiveInt(params.id);
     if (!tourId) {
       return NextResponse.json({ error: "ID touring tidak valid." }, { status: 400 });
     }
 
-    const db = getDb();
-    const rows = await db
-      .select({
-        id: tourParticipants.id,
-        tour_id: tourParticipants.tour_id,
-        user_id: tourParticipants.user_id,
-        role: tourParticipants.role,
-        lat: tourParticipants.lat,
-        lng: tourParticipants.lng,
-        is_sos: tourParticipants.is_sos,
-        sos_message: tourParticipants.sos_message,
-        updated_at: tourParticipants.updated_at,
-        name: users.name,
-        motor_type: users.motor_type,
-        phone: users.phone,
-      })
-      .from(tourParticipants)
-      .innerJoin(users, eq(tourParticipants.user_id, users.id))
-      .where(eq(tourParticipants.tour_id, tourId))
-      .orderBy(asc(tourParticipants.id));
+    const access = await getTourAccessContext(tourId, currentUser);
+    if (!access.found) {
+      return NextResponse.json({ error: "Jadwal touring tidak ditemukan." }, { status: 404 });
+    }
+    if (!access.allowed) {
+      return NextResponse.json(
+        { error: "Hanya member yang tergabung di touring ini yang bisa mengakses Live Radar." },
+        { status: 403 }
+      );
+    }
 
+    const { approved } = await loadTourParticipantsDetailed(tourId);
     return NextResponse.json({
-      participants: rows,
+      participants: approved,
       synced_at: new Date().toISOString(),
     });
   } catch (error) {
@@ -90,9 +90,12 @@ export async function PATCH(
       )
       .limit(1);
 
-    if (!existing) {
+    if (!existing || existing.approval_status !== "approved") {
       return NextResponse.json(
-        { error: "Anda harus bergabung ke rombongan terlebih dahulu untuk mengirim Radar/SOS." },
+        {
+          error:
+            "Anda harus tergabung & terverifikasi Admin pada rombongan ini untuk mengirim Radar/SOS.",
+        },
         { status: 403 }
       );
     }

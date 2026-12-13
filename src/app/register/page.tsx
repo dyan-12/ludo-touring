@@ -47,7 +47,8 @@ export default function RegisterPage() {
       clearAllCache();
       setUser(data.user);
       showToast("Pendaftaran berhasil! Selamat bergabung di Ludo Touring.", "success");
-      router.push("/");
+      router.replace("/");
+      router.refresh();
     } catch {
       showToast("Koneksi gagal saat mendaftar.", "error");
     } finally {

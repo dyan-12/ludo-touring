@@ -37,7 +37,7 @@ export async function POST(
 
     const db = getDb();
     const [tour] = await db
-      .select({ id: tours.id, status: tours.status })
+      .select({ id: tours.id, status: tours.status, created_by: tours.created_by })
       .from(tours)
       .where(eq(tours.id, tourId))
       .limit(1);
@@ -45,6 +45,11 @@ export async function POST(
     if (!tour) {
       return NextResponse.json({ error: "Jadwal touring tidak ditemukan." }, { status: 404 });
     }
+
+    const initialApproval =
+      currentUser.role === "admin" || tour.created_by === currentUser.id
+        ? "approved"
+        : "pending";
 
     const [existing] = await db
       .select()
@@ -58,7 +63,22 @@ export async function POST(
       .limit(1);
 
     if (existing) {
-      return NextResponse.json({ participant: existing, already_joined: true });
+      if (existing.approval_status === "rejected") {
+        const [rejoined] = await db
+          .update(tourParticipants)
+          .set({ approval_status: initialApproval, updated_at: new Date() })
+          .where(eq(tourParticipants.id, existing.id))
+          .returning();
+        return NextResponse.json({
+          participant: rejoined,
+          pending_approval: rejoined.approval_status === "pending",
+        });
+      }
+      return NextResponse.json({
+        participant: existing,
+        already_joined: existing.approval_status === "approved",
+        pending_approval: existing.approval_status === "pending",
+      });
     }
 
     const [created] = await db
@@ -67,13 +87,20 @@ export async function POST(
         tour_id: tourId,
         user_id: currentUser.id,
         role: "Member",
+        approval_status: initialApproval,
         lat,
         lng,
         is_sos: false,
       })
       .returning();
 
-    return NextResponse.json({ participant: created }, { status: 201 });
+    return NextResponse.json(
+      {
+        participant: created,
+        pending_approval: created.approval_status === "pending",
+      },
+      { status: 201 }
+    );
   } catch (error) {
     console.error("POST /api/tours/[id]/join error:", error);
     return NextResponse.json(

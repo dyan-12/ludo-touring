@@ -25,6 +25,7 @@ export interface SafeUser {
   phone: string;
   role: string;
   tracking_token?: string | null;
+  avatar_url?: string | null;
   created_at: Date;
 }
 
@@ -123,6 +124,7 @@ export async function getCurrentUser(): Promise<SafeUser | null> {
       phone: users.phone,
       role: users.role,
       tracking_token: users.tracking_token,
+      avatar_url: users.avatar_url,
       created_at: users.created_at,
     })
     .from(users)

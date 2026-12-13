@@ -35,7 +35,8 @@ export default function LoginPage() {
       clearAllCache();
       setUser(data.user);
       showToast(`Selamat datang kembali, ${data.user.name}!`, "success");
-      router.push(data.user.role === "admin" ? "/admin" : "/");
+      router.replace(data.user.role === "admin" ? "/admin" : "/");
+      router.refresh();
     } catch {
       showToast("Koneksi terputus saat mencoba masuk.", "error");
     } finally {

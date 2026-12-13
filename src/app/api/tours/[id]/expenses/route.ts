@@ -1,56 +1,40 @@
-import { asc, desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { expenses, tourParticipants, users } from "@/db/schema";
+import { expenses, tourParticipants } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { calculateSettlement } from "@/lib/settlements";
+import { getTourAccessContext, loadTourFinance } from "@/lib/tourAccess";
 import { cleanText, parsePositiveInt } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
-
-async function loadExpensesAndSettlement(tourId: number) {
-  const db = getDb();
-  const participantRows = await db
-    .select({
-      user_id: tourParticipants.user_id,
-      name: users.name,
-      motor_type: users.motor_type,
-    })
-    .from(tourParticipants)
-    .innerJoin(users, eq(tourParticipants.user_id, users.id))
-    .where(eq(tourParticipants.tour_id, tourId))
-    .orderBy(asc(tourParticipants.id));
-
-  const expenseRows = await db
-    .select({
-      id: expenses.id,
-      tour_id: expenses.tour_id,
-      title: expenses.title,
-      amount: expenses.amount,
-      paid_by: expenses.paid_by,
-      created_at: expenses.created_at,
-      payer_name: users.name,
-    })
-    .from(expenses)
-    .innerJoin(users, eq(expenses.paid_by, users.id))
-    .where(eq(expenses.tour_id, tourId))
-    .orderBy(desc(expenses.created_at), desc(expenses.id));
-
-  const settlement = calculateSettlement(participantRows, expenseRows);
-  return { expenses: expenseRows, settlement };
-}
 
 export async function GET(
   _req: Request,
   { params }: { params: { id: string } }
 ) {
   try {
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+      return NextResponse.json({ error: "Silakan login terlebih dahulu." }, { status: 401 });
+    }
+
     const tourId = parsePositiveInt(params.id);
     if (!tourId) {
       return NextResponse.json({ error: "ID touring tidak valid." }, { status: 400 });
     }
 
-    const result = await loadExpensesAndSettlement(tourId);
+    const access = await getTourAccessContext(tourId, currentUser);
+    if (!access.found) {
+      return NextResponse.json({ error: "Jadwal touring tidak ditemukan." }, { status: 404 });
+    }
+    if (!access.allowed) {
+      return NextResponse.json(
+        { error: "Hanya member yang ikut touring ini yang dapat melihat patungan." },
+        { status: 403 }
+      );
+    }
+
+    const result = await loadTourFinance(tourId);
     return NextResponse.json(result);
   } catch (error) {
     console.error("GET /api/tours/[id]/expenses error:", error);
@@ -76,6 +60,17 @@ export async function POST(
       return NextResponse.json({ error: "ID touring tidak valid." }, { status: 400 });
     }
 
+    const access = await getTourAccessContext(tourId, currentUser);
+    if (!access.found) {
+      return NextResponse.json({ error: "Jadwal touring tidak ditemukan." }, { status: 404 });
+    }
+    if (!access.allowed) {
+      return NextResponse.json(
+        { error: "Hanya anggota rombongan terverifikasi yang dapat mencatat pengeluaran." },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json();
     const title = cleanText(body?.title, 120);
     const amount = parsePositiveInt(body?.amount);
@@ -98,18 +93,17 @@ export async function POST(
     const participants = await db
       .select({ user_id: tourParticipants.user_id })
       .from(tourParticipants)
-      .where(eq(tourParticipants.tour_id, tourId));
+      .where(
+        and(
+          eq(tourParticipants.tour_id, tourId),
+          eq(tourParticipants.approval_status, "approved")
+        )
+      );
 
     const participantIds = new Set(participants.map((p) => p.user_id));
-    if (!participantIds.has(currentUser.id)) {
-      return NextResponse.json(
-        { error: "Hanya anggota rombongan yang dapat mencatat biaya patungan." },
-        { status: 403 }
-      );
-    }
     if (!participantIds.has(paidBy)) {
       return NextResponse.json(
-        { error: "Pembayar (talangan) harus merupakan peserta rombongan ini." },
+        { error: "Pembayar (talangan) harus merupakan peserta terverifikasi rombongan ini." },
         { status: 400 }
       );
     }
@@ -124,7 +118,7 @@ export async function POST(
       })
       .returning();
 
-    const updated = await loadExpensesAndSettlement(tourId);
+    const updated = await loadTourFinance(tourId);
     return NextResponse.json({ expense: created, ...updated }, { status: 201 });
   } catch (error) {
     console.error("POST /api/tours/[id]/expenses error:", error);

@@ -22,6 +22,7 @@ export interface AuthUser {
   phone: string;
   role?: string;
   tracking_token?: string | null;
+  avatar_url?: string | null;
   created_at?: string;
 }
 

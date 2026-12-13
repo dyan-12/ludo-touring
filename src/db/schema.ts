@@ -21,6 +21,7 @@ export const users = pgTable("users", {
   last_seen_at: timestamp("last_seen_at", { withTimezone: true }),
   last_map_at: timestamp("last_map_at", { withTimezone: true }),
   tracking_token: text("tracking_token").unique(),
+  avatar_url: text("avatar_url"),
   created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -50,6 +51,7 @@ export const tourParticipants = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     role: text("role").notNull().default("Member"),
+    approval_status: text("approval_status").notNull().default("approved"), // "pending" | "approved" | "rejected"
     lat: doublePrecision("lat"),
     lng: doublePrecision("lng"),
     is_sos: boolean("is_sos").notNull().default(false),
@@ -77,6 +79,22 @@ export const expenses = pgTable("expenses", {
   created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const participationPayments = pgTable("participation_payments", {
+  id: serial("id").primaryKey(),
+  tour_id: integer("tour_id")
+    .notNull()
+    .references(() => tours.id, { onDelete: "cascade" }),
+  from_user_id: integer("from_user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  to_user_id: integer("to_user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  amount: integer("amount").notNull(),
+  note: text("note"),
+  created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const passwordResetOtps = pgTable("password_reset_otps", {
   id: serial("id").primaryKey(),
   user_id: integer("user_id")
@@ -93,4 +111,5 @@ export type UserRecord = typeof users.$inferSelect;
 export type TourRecord = typeof tours.$inferSelect;
 export type TourParticipantRecord = typeof tourParticipants.$inferSelect;
 export type ExpenseRecord = typeof expenses.$inferSelect;
+export type ParticipationPaymentRecord = typeof participationPayments.$inferSelect;
 export type PasswordResetOtpRecord = typeof passwordResetOtps.$inferSelect;

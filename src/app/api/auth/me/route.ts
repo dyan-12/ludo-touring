@@ -12,6 +12,23 @@ import {
 
 export const dynamic = "force-dynamic";
 
+function sanitizeAvatarUrl(raw: unknown): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === "") return null;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(trimmed) &&
+    trimmed.length <= 260_000
+  ) {
+    return trimmed;
+  }
+  if (/^https:\/\/\S+$/i.test(trimmed) && trimmed.length <= 500) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 export async function GET() {
   try {
     const user = await getCurrentUser();
@@ -33,6 +50,35 @@ export async function PATCH(req: Request) {
     }
 
     const body = await req.json();
+    const avatarUrl = sanitizeAvatarUrl(body?.avatar_url);
+
+    // Jika hanya update foto profil
+    if (
+      avatarUrl !== undefined &&
+      body?.name === undefined &&
+      body?.motor_type === undefined &&
+      body?.phone === undefined
+    ) {
+      const db = getDb();
+      const [updated] = await db
+        .update(users)
+        .set({ avatar_url: avatarUrl })
+        .where(eq(users.id, current.id))
+        .returning({
+          id: users.id,
+          name: users.name,
+          username: users.username,
+          email: users.email,
+          motor_type: users.motor_type,
+          phone: users.phone,
+          role: users.role,
+          tracking_token: users.tracking_token,
+          avatar_url: users.avatar_url,
+          created_at: users.created_at,
+        });
+      return NextResponse.json({ user: updated });
+    }
+
     const name = cleanText(body?.name, 80);
     const motorType = cleanText(body?.motor_type, 80);
     const phone = cleanPhone(body?.phone);
@@ -89,14 +135,25 @@ export async function PATCH(req: Request) {
       nextUsername = usernameInput;
     }
 
+    const updatePayload: {
+      name: string;
+      username: string | null;
+      motor_type: string;
+      phone: string;
+      avatar_url?: string | null;
+    } = {
+      name,
+      username: nextUsername,
+      motor_type: motorType,
+      phone,
+    };
+    if (avatarUrl !== undefined) {
+      updatePayload.avatar_url = avatarUrl;
+    }
+
     const [updated] = await db
       .update(users)
-      .set({
-        name,
-        username: nextUsername,
-        motor_type: motorType,
-        phone,
-      })
+      .set(updatePayload)
       .where(eq(users.id, current.id))
       .returning({
         id: users.id,
@@ -106,6 +163,8 @@ export async function PATCH(req: Request) {
         motor_type: users.motor_type,
         phone: users.phone,
         role: users.role,
+        tracking_token: users.tracking_token,
+        avatar_url: users.avatar_url,
         created_at: users.created_at,
       });
 

@@ -7,8 +7,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   Calendar,
+  Clock,
   Flag,
   Gauge,
+  Lock,
   LogOut,
   MapPin,
   Radio,
@@ -18,9 +20,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
-import {
-  ExpensesTab,
-} from "@/components/ExpensesTab";
+import { ExpensesTab } from "@/components/ExpensesTab";
 import { LiveRadarTab } from "@/components/LiveRadarTab";
 import {
   ParticipantsTab,
@@ -35,24 +35,38 @@ import {
   type TourRole,
   type TourStatus,
 } from "@/lib/constants";
-import type { SettlementExpense, SettlementSummary } from "@/lib/settlements";
+import type {
+  ParticipationPaymentItem,
+  SettlementExpense,
+  SettlementSummary,
+} from "@/lib/settlements";
+
+interface TourSummaryInfo {
+  id: number;
+  tour_code: string;
+  title: string;
+  date: string;
+  meeting_point: string;
+  destination: string;
+  distance_km: number;
+  status: string;
+  created_by: number;
+  creator_name: string;
+}
 
 interface TourDetailData {
-  tour: {
-    id: number;
-    tour_code: string;
-    title: string;
-    date: string;
-    meeting_point: string;
-    destination: string;
-    distance_km: number;
-    status: string;
-    created_by: number;
-    creator_name: string;
-  };
+  tour: TourSummaryInfo;
   participants: ParticipantItem[];
+  pending_participants?: ParticipantItem[];
   expenses: SettlementExpense[];
+  contributions?: ParticipationPaymentItem[];
   settlement: SettlementSummary;
+}
+
+interface LockedTourGate {
+  tour: TourSummaryInfo;
+  join_status: string;
+  message: string;
 }
 
 type ActiveTab = "participants" | "radar" | "expenses";
@@ -65,6 +79,7 @@ export default function TourDetailPage() {
   const tourId = Number(params?.id);
   const [activeTab, setActiveTab] = useState<ActiveTab>("participants");
   const [detail, setDetail] = useState<TourDetailData | null>(null);
+  const [lockedGate, setLockedGate] = useState<LockedTourGate | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState<boolean>(false);
@@ -82,6 +97,7 @@ export default function TourDetailPage() {
         const cached = getCached<TourDetailData>(cacheKey, 20 * 1000);
         if (cached) {
           setDetail(cached);
+          setLockedGate(null);
           setLoading(false);
           setErrorMsg(null);
           return;
@@ -93,10 +109,20 @@ export default function TourDetailPage() {
       try {
         const res = await fetch(`/api/tours/${tourId}`, { cache: "no-store" });
         const json = await res.json();
+        if (res.status === 403 && json?.access_denied && json?.tour_preview) {
+          setDetail(null);
+          setLockedGate({
+            tour: json.tour_preview as TourSummaryInfo,
+            join_status: String(json.join_status ?? "none"),
+            message: String(json.error ?? "Akses terbatas untuk member touring ini."),
+          });
+          return;
+        }
         if (!res.ok) {
           setErrorMsg(json?.error ?? "Gagal memuat detail touring.");
           return;
         }
+        setLockedGate(null);
         setCached(cacheKey, json as TourDetailData);
         setDetail(json as TourDetailData);
       } catch {
@@ -126,6 +152,7 @@ export default function TourDetailPage() {
     () => detail?.participants.filter((p) => p.is_sos).length ?? 0,
     [detail]
   );
+  const pendingList = detail?.pending_participants ?? [];
 
   const handleJoin = async () => {
     if (!user) {
@@ -134,6 +161,19 @@ export default function TourDetailPage() {
       return;
     }
     if (actionBusy) return;
+
+    // Optimistic immediate feedback
+    if (lockedGate) {
+      setLockedGate((prev) =>
+        prev
+          ? {
+              ...prev,
+              join_status: user.role === "admin" ? "approved" : "pending",
+            }
+          : prev
+      );
+    }
+
     setActionBusy(true);
     try {
       const res = await fetch(`/api/tours/${tourId}/join`, {
@@ -144,12 +184,18 @@ export default function TourDetailPage() {
       const data = await res.json();
       if (!res.ok) {
         showToast(data?.error ?? "Gagal bergabung ke rombongan.", "error");
+        await loadDetail(true);
         return;
       }
       invalidateCacheByPrefix("tours:");
       invalidateCacheByPrefix(`tour:${tourId}`);
       await loadDetail(true);
-      showToast("Anda resmi bergabung dalam rombongan!", "success");
+      showToast(
+        data?.pending_approval
+          ? "Permintaan gabung dikirim! Menunggu verifikasi Admin."
+          : "Anda resmi bergabung dalam rombongan!",
+        data?.pending_approval ? "info" : "success"
+      );
     } catch {
       showToast("Koneksi gagal saat bergabung.", "error");
     } finally {
@@ -162,7 +208,7 @@ export default function TourDetailPage() {
     const ok = await confirmAction({
       title: "Keluar dari Rombongan?",
       description:
-        "Anda akan dihapus dari daftar peserta dan tidak muncul di Live Radar touring ini.",
+        "Anda akan dihapus dari daftar peserta dan tidak bisa membuka Live Radar touring ini sebelum bergabung lagi.",
       confirmLabel: "Ya, Keluar",
       danger: true,
     });
@@ -272,6 +318,32 @@ export default function TourDetailPage() {
     [tourId]
   );
 
+  const handleVerificationHandled = useCallback(
+    (participantId: number, decision: "approved" | "rejected") => {
+      invalidateCacheByPrefix("tours:");
+      invalidateCacheByPrefix(`tour:${tourId}`);
+      setDetail((prev) => {
+        if (!prev) return prev;
+        const target = (prev.pending_participants ?? []).find(
+          (p) => p.id === participantId
+        );
+        const nextPending = (prev.pending_participants ?? []).filter(
+          (p) => p.id !== participantId
+        );
+        const nextParticipants =
+          decision === "approved" && target
+            ? [...prev.participants, { ...target, approval_status: "approved" }]
+            : prev.participants;
+        return {
+          ...prev,
+          participants: nextParticipants,
+          pending_participants: nextPending,
+        };
+      });
+    },
+    [tourId]
+  );
+
   const handleParticipantsSynced = useCallback(
     (nextParticipants: ParticipantItem[]) => {
       setDetail((prev) => {
@@ -284,14 +356,19 @@ export default function TourDetailPage() {
     [tourId]
   );
 
-  const handleExpensesUpdated = useCallback(
-    (nextExpenses: SettlementExpense[], nextSettlement: SettlementSummary) => {
+  const handleFinanceUpdated = useCallback(
+    (
+      nextExpenses: SettlementExpense[],
+      nextContributions: ParticipationPaymentItem[],
+      nextSettlement: SettlementSummary
+    ) => {
       invalidateCacheByPrefix(`tour:${tourId}`);
       setDetail((prev) => {
         if (!prev) return prev;
         const next = {
           ...prev,
           expenses: nextExpenses,
+          contributions: nextContributions,
           settlement: nextSettlement,
         };
         setCached(`tour:${tourId}`, next);
@@ -301,11 +378,106 @@ export default function TourDetailPage() {
     [tourId]
   );
 
-  if (loading && !detail) {
+  if (loading && !detail && !lockedGate) {
     return (
       <div className="space-y-4">
         <div className="h-44 animate-pulse rounded-2xl border border-zinc-800 bg-obsidian-900" />
         <div className="h-80 animate-pulse rounded-2xl border border-zinc-800 bg-obsidian-900" />
+      </div>
+    );
+  }
+
+  // Gerbang Khusus Member (Req #4 & #5)
+  if (lockedGate) {
+    const preview = lockedGate.tour;
+    const isPending = lockedGate.join_status === "pending";
+    const isRejected = lockedGate.join_status === "rejected";
+    const statusMeta =
+      STATUS_META[preview.status as TourStatus] ?? STATUS_META.upcoming;
+
+    return (
+      <div className="mx-auto max-w-xl space-y-5">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-obsidian-900 px-3 py-2 text-xs font-semibold text-zinc-300 transition hover:border-orange-500/40 hover:text-white"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Semua Jadwal
+        </Link>
+
+        <div className="rounded-3xl border border-zinc-800 bg-obsidian-900 p-6 shadow-2xl">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-lg border border-zinc-700 bg-obsidian-950 px-2.5 py-1 font-mono text-xs font-bold text-zinc-200">
+              {preview.tour_code}
+            </span>
+            <span
+              className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${statusMeta.badgeClass}`}
+            >
+              {statusMeta.label}
+            </span>
+          </div>
+
+          <h1 className="mt-3 text-xl font-extrabold text-white">
+            {preview.title}
+          </h1>
+
+          <div className="mt-3 space-y-1.5 text-xs text-zinc-300 sm:text-sm">
+            <p className="flex items-center gap-2">
+              <Calendar className="h-4 w-4 text-orange-400" />
+              {formatDateTimeID(preview.date)}
+            </p>
+            <p className="flex items-center gap-2">
+              <MapPin className="h-4 w-4 text-amber-400" />
+              Tikum: {preview.meeting_point}
+            </p>
+            <p className="flex items-center gap-2">
+              <Flag className="h-4 w-4 text-red-400" />
+              Tujuan: {preview.destination} ({preview.distance_km} km)
+            </p>
+          </div>
+
+          <div className="mt-5 rounded-2xl border border-orange-500/30 bg-obsidian-950 p-4 text-center">
+            <Lock className="mx-auto h-8 w-8 text-orange-400" />
+            <h2 className="mt-2 text-sm font-bold text-white">
+              Akses Detail &amp; Live Radar Terbatas
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+              {isPending
+                ? "Permintaan gabung Anda sudah masuk dan sedang menunggu persetujuan Admin."
+                : isRejected
+                ? "Permintaan gabung Anda sebelumnya ditolak. Anda bisa mengajukan ulang atau menghubungi Admin."
+                : lockedGate.message}
+            </p>
+
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {isPending ? (
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs font-bold text-amber-300">
+                  <Clock className="h-4 w-4" />
+                  Menunggu Verifikasi Admin
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={handleJoin}
+                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-red-600 px-5 py-2.5 text-xs font-bold text-white shadow-glow transition hover:brightness-110 disabled:opacity-50"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  {actionBusy ? "Mengirim..." : "Ajukan Gabung Rombongan"}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void loadDetail(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-800 px-3.5 py-2.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-700"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                Cek Status
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -327,7 +499,7 @@ export default function TourDetailPage() {
     );
   }
 
-  const { tour, participants, expenses, settlement } = detail;
+  const { tour, participants, expenses, contributions = [], settlement } = detail;
   const statusMeta =
     STATUS_META[tour.status as TourStatus] ?? STATUS_META.upcoming;
 
@@ -412,7 +584,6 @@ export default function TourDetailPage() {
             </div>
           </div>
 
-          {/* Action Controls (Creator vs Member vs Guest) */}
           <div className="flex flex-wrap items-center gap-2 lg:flex-col lg:items-end">
             {isCreator ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -479,6 +650,11 @@ export default function TourDetailPage() {
         >
           <Users className="h-4 w-4 shrink-0" />
           <span>Rombongan</span>
+          {isCreator && pendingList.length > 0 && (
+            <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-obsidian-950">
+              {pendingList.length}
+            </span>
+          )}
         </button>
 
         <button
@@ -522,7 +698,9 @@ export default function TourDetailPage() {
           isCreator={isCreator}
           currentUserId={user?.id ?? null}
           participants={participants}
+          pendingParticipants={pendingList}
           onRoleUpdated={handleRoleUpdated}
+          onVerificationHandled={handleVerificationHandled}
         />
       )}
 
@@ -545,13 +723,15 @@ export default function TourDetailPage() {
           tourCode={tour.tour_code}
           destination={tour.destination}
           tourDate={tour.date}
-          isJoined={isJoined}
+          tourCreatorId={tour.created_by}
+          isJoined={isJoined || isCreator}
           isCreator={isCreator}
           currentUserId={user?.id ?? null}
           participants={participants}
           expenses={expenses}
+          contributions={contributions}
           settlement={settlement}
-          onUpdated={handleExpensesUpdated}
+          onUpdated={handleFinanceUpdated}
         />
       )}
     </div>

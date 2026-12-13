@@ -43,6 +43,7 @@ export async function GET(req: Request) {
         motor_type: users.motor_type,
         phone: users.phone,
         role: users.role,
+        avatar_url: users.avatar_url,
         last_seen_at: users.last_seen_at,
         last_map_at: users.last_map_at,
         created_at: users.created_at,
@@ -71,7 +72,10 @@ export async function GET(req: Request) {
       .limit(50);
 
     const tourIds = tourRows.map((t) => t.id);
-    const tourCountMap = new Map<number, { count: number; sos: number }>();
+    const tourCountMap = new Map<
+      number,
+      { count: number; pending: number; sos: number }
+    >();
     const activeTourUserIds = new Set<number>();
 
     if (tourIds.length > 0) {
@@ -79,6 +83,7 @@ export async function GET(req: Request) {
         .select({
           tour_id: tourParticipants.tour_id,
           user_id: tourParticipants.user_id,
+          approval_status: tourParticipants.approval_status,
           is_sos: tourParticipants.is_sos,
         })
         .from(tourParticipants)
@@ -91,15 +96,42 @@ export async function GET(req: Request) {
       );
 
       for (const row of pRows) {
-        const prev = tourCountMap.get(row.tour_id) ?? { count: 0, sos: 0 };
-        prev.count += 1;
-        if (row.is_sos) prev.sos += 1;
-        tourCountMap.set(row.tour_id, prev);
-        if (activeTourSet.has(row.tour_id)) {
-          activeTourUserIds.add(row.user_id);
+        const prev = tourCountMap.get(row.tour_id) ?? {
+          count: 0,
+          pending: 0,
+          sos: 0,
+        };
+        if (row.approval_status === "approved") {
+          prev.count += 1;
+          if (row.is_sos) prev.sos += 1;
+          if (activeTourSet.has(row.tour_id)) {
+            activeTourUserIds.add(row.user_id);
+          }
+        } else if (row.approval_status === "pending") {
+          prev.pending += 1;
         }
+        tourCountMap.set(row.tour_id, prev);
       }
     }
+
+    const pendingRequests = await db
+      .select({
+        participant_id: tourParticipants.id,
+        tour_id: tourParticipants.tour_id,
+        user_id: tourParticipants.user_id,
+        updated_at: tourParticipants.updated_at,
+        tour_code: tours.tour_code,
+        tour_title: tours.title,
+        member_name: users.name,
+        member_username: users.username,
+        motor_type: users.motor_type,
+        phone: users.phone,
+      })
+      .from(tourParticipants)
+      .innerJoin(tours, eq(tourParticipants.tour_id, tours.id))
+      .innerJoin(users, eq(tourParticipants.user_id, users.id))
+      .where(eq(tourParticipants.approval_status, "pending"))
+      .orderBy(desc(tourParticipants.id));
 
     const nowMs = Date.now();
     const ONLINE_WINDOW_MS = 90 * 1000;
@@ -161,13 +193,16 @@ export async function GET(req: Request) {
         active_tours: activeToursRow?.count ?? 0,
         active_sos: sosRow?.count ?? 0,
         total_expenses: expenseRow?.total ?? 0,
+        pending_joins: pendingRequests.length,
       },
       members: enrichedMembers,
       tours: tourRows.map((t) => ({
         ...t,
         participant_count: tourCountMap.get(t.id)?.count ?? 0,
+        pending_count: tourCountMap.get(t.id)?.pending ?? 0,
         sos_count: tourCountMap.get(t.id)?.sos ?? 0,
       })),
+      pending_requests: pendingRequests,
     });
   } catch (error) {
     console.error("GET /api/admin/overview error:", error);

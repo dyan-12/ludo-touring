@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Bike,
+  Camera,
   Check,
   Copy,
   Download,
@@ -13,6 +14,7 @@ import {
   Save,
   Shield,
   Smartphone,
+  Trash2,
   User,
 } from "lucide-react";
 import { useApp } from "@/components/ToastProvider";
@@ -39,15 +41,90 @@ export default function ProfilePage() {
   const [motorType, setMotorType] = useState("");
   const [phone, setPhone] = useState("");
   const [saving, setSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [regeneratingToken, setRegeneratingToken] = useState(false);
   const [copiedType, setCopiedType] = useState<"owntracks" | "traccar" | null>(
     null
   );
   const [isNativeAndroid, setIsNativeAndroid] = useState(false);
 
-  useEffect(() => {
-    setIsNativeAndroid(isCapacitorAndroid());
-  }, []);
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+    if (!file.type.startsWith("image/")) {
+      showToast("Pilih file gambar (JPG/PNG/WebP).", "warning");
+      return;
+    }
+
+    setUploadingAvatar(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Gagal membaca file"));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("Gambar tidak valid"));
+          img.onload = () => {
+            const size = 160;
+            const canvas = document.createElement("canvas");
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) {
+              reject(new Error("Canvas tidak tersedia"));
+              return;
+            }
+            const minDim = Math.min(img.width, img.height);
+            const sx = (img.width - minDim) / 2;
+            const sy = (img.height - minDim) / 2;
+            ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, size, size);
+            resolve(canvas.toDataURL("image/jpeg", 0.8));
+          };
+          img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+      });
+
+      const res = await fetch("/api/auth/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ avatar_url: dataUrl }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast(json?.error ?? "Gagal mengunggah foto profil.", "error");
+        return;
+      }
+      setUser(json.user);
+      invalidateCacheByPrefix("tour:");
+      showToast("Foto profil berhasil diperbarui & tampil di peta!", "success");
+    } catch {
+      showToast("Gagal memproses foto profil.", "error");
+    } finally {
+      setUploadingAvatar(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    if (!user || uploadingAvatar) return;
+    setUploadingAvatar(true);
+    try {
+      const res = await fetch("/api/auth/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ avatar_url: null }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        setUser(json.user);
+        invalidateCacheByPrefix("tour:");
+        showToast("Foto profil dihapus. Peta akan menampilkan inisial nama.", "info");
+      }
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
 
   useEffect(() => {
     if (user) {
@@ -91,6 +168,10 @@ export default function ProfilePage() {
     }
   };
 
+  useEffect(() => {
+    setIsNativeAndroid(isCapacitorAndroid());
+  }, []);
+
   if (authLoading) {
     return (
       <div className="mx-auto max-w-lg">
@@ -122,14 +203,49 @@ export default function ProfilePage() {
       <div className="rounded-3xl border border-zinc-800 bg-obsidian-900 p-6 shadow-2xl sm:p-7">
         <div className="flex items-center justify-between gap-3 border-b border-zinc-800 pb-4">
           <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-orange-500/40 bg-orange-500/15 text-orange-400">
-              <Bike className="h-5 w-5" />
-            </span>
+            <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-full border-2 border-orange-500/60 bg-obsidian-950">
+              {user.avatar_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={user.avatar_url}
+                  alt={user.name}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center text-sm font-extrabold text-orange-400">
+                  <Bike className="h-6 w-6" />
+                </span>
+              )}
+            </div>
             <div>
               <h1 className="text-lg font-extrabold text-white">
-                Profil Rider & Motor
+                Profil Rider &amp; Motor
               </h1>
               <p className="text-xs text-zinc-400">{user.email}</p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-950 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:border-orange-500/60">
+                  <Camera className="h-3 w-3 text-orange-400" />
+                  {uploadingAvatar ? "Mengunggah..." : "Ganti Foto"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingAvatar}
+                    onChange={(e) => void handleAvatarUpload(e)}
+                    className="hidden"
+                  />
+                </label>
+                {user.avatar_url && (
+                  <button
+                    type="button"
+                    disabled={uploadingAvatar}
+                    onClick={() => void handleRemoveAvatar()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-2 py-1 text-[11px] font-semibold text-red-300"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Hapus
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 

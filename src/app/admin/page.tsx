@@ -5,12 +5,14 @@ import Link from "next/link";
 import {
   ArrowRight,
   CalendarPlus,
+  Check,
   KeyRound,
   Pencil,
   RefreshCw,
   Search,
   Shield,
   Trash2,
+  UserCheck,
   UserPlus,
   Users,
   X,
@@ -55,6 +57,19 @@ interface AdminTourItem {
   sos_count: number;
 }
 
+interface PendingJoinItem {
+  participant_id: number;
+  tour_id: number;
+  user_id: number;
+  updated_at: string;
+  tour_code: string;
+  tour_title: string;
+  member_name: string;
+  member_username: string | null;
+  motor_type: string;
+  phone: string;
+}
+
 interface AdminOverviewData {
   metrics: {
     total_members: number;
@@ -63,9 +78,11 @@ interface AdminOverviewData {
     active_tours: number;
     active_sos: number;
     total_expenses: number;
+    pending_joins?: number;
   };
   members: AdminMemberItem[];
   tours: AdminTourItem[];
+  pending_requests?: PendingJoinItem[];
 }
 
 export default function AdminDashboardPage() {
@@ -362,6 +379,50 @@ export default function AdminDashboardPage() {
     void loadOverview(memberSearch);
   };
 
+  const handleVerifyJoin = async (
+    req: PendingJoinItem,
+    decision: "approved" | "rejected"
+  ) => {
+    setData((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        pending_requests: (prev.pending_requests ?? []).filter(
+          (item) => item.participant_id !== req.participant_id
+        ),
+      };
+    });
+
+    try {
+      const res = await fetch(
+        `/api/tours/${req.tour_id}/participants/${req.participant_id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ approval_status: decision }),
+        }
+      );
+      if (!res.ok) {
+        const json = await res.json();
+        showToast(json?.error ?? "Gagal memverifikasi peserta.", "error");
+        await loadOverview(memberSearch, true);
+        return;
+      }
+      invalidateCacheByPrefix("tours:");
+      invalidateCacheByPrefix(`tour:${req.tour_id}`);
+      showToast(
+        decision === "approved"
+          ? `${req.member_name} disetujui masuk ${req.tour_code}!`
+          : `Permintaan ${req.member_name} ditolak.`,
+        decision === "approved" ? "success" : "info"
+      );
+      void loadOverview(memberSearch, true);
+    } catch {
+      showToast("Koneksi gagal saat memverifikasi permintaan.", "error");
+      await loadOverview(memberSearch, true);
+    }
+  };
+
   if (authLoading || (loading && !data)) {
     return (
       <div className="space-y-4">
@@ -477,6 +538,63 @@ export default function AdminDashboardPage() {
           </p>
         </div>
       </section>
+
+      {/* Panel Verifikasi Gabung Rombongan (Jika Ada Permintaan Pending) */}
+      {(data?.pending_requests ?? []).length > 0 && (
+        <section className="rounded-2xl border border-amber-500/50 bg-amber-500/10 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-300 sm:text-sm">
+              <UserCheck className="h-4 w-4" />
+              Verifikasi Gabung Rombongan ({data?.pending_requests?.length})
+            </h2>
+          </div>
+          <div className="mt-3 space-y-2">
+            {(data?.pending_requests ?? []).map((req) => (
+              <div
+                key={req.participant_id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-obsidian-950/85 p-3 text-xs"
+              >
+                <div>
+                  <p className="font-bold text-white">
+                    {req.member_name}{" "}
+                    <span className="font-mono font-normal text-zinc-400">
+                      (@{req.member_username || "-"})
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-zinc-300">
+                    Ingin gabung:{" "}
+                    <strong className="text-orange-300">
+                      {req.tour_code} — {req.tour_title}
+                    </strong>
+                  </p>
+                  <p className="mt-0.5 text-zinc-400">
+                    {req.motor_type} • {req.phone}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleVerifyJoin(req, "approved")}
+                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 font-bold text-white hover:bg-emerald-500"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    ACC / Setujui
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleVerifyJoin(req, "rejected")}
+                    className="inline-flex items-center gap-1 rounded-xl border border-red-500/40 bg-red-500/15 px-3 py-2 font-bold text-red-300 hover:bg-red-600 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Tolak
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Tab Switcher */}
       <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-obsidian-900 p-1.5">

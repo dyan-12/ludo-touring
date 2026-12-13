@@ -43,7 +43,8 @@ export function Navbar() {
     });
     if (!ok) return;
     await logout();
-    router.push("/login");
+    router.replace("/login");
+    router.refresh();
   };
 
   const isHome = pathname === "/";

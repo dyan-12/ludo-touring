@@ -165,6 +165,7 @@ export default function HomePage() {
 
       invalidateCacheByPrefix("tours:");
       invalidateCacheByPrefix(`tour:${tourId}`);
+      const isPending = Boolean(json.pending_approval);
       setData((prev) => {
         if (!prev) return prev;
         return {
@@ -173,23 +174,31 @@ export default function HomePage() {
             item.id === tourId
               ? {
                   ...item,
-                  is_joined: true,
-                  my_role: "Member",
-                  participant_count: json.already_joined
-                    ? item.participant_count
-                    : item.participant_count + 1,
+                  is_joined: !isPending,
+                  my_role: isPending ? null : "Member",
+                  my_approval_status: isPending ? "pending" : "approved",
+                  participant_count:
+                    isPending || json.already_joined
+                      ? item.participant_count
+                      : item.participant_count + 1,
                 }
               : item
           ),
           metrics: {
             ...prev.metrics,
-            joined_tours: json.already_joined
-              ? prev.metrics.joined_tours
-              : prev.metrics.joined_tours + 1,
+            joined_tours:
+              isPending || json.already_joined
+                ? prev.metrics.joined_tours
+                : prev.metrics.joined_tours + 1,
           },
         };
       });
-      showToast("Berhasil bergabung ke rombongan sebagai Member!", "success");
+      showToast(
+        isPending
+          ? "Permintaan gabung terkirim! Menunggu verifikasi Admin."
+          : "Berhasil bergabung ke rombongan!",
+        isPending ? "info" : "success"
+      );
     } catch {
       showToast("Koneksi gagal saat bergabung ke rombongan.", "error");
     } finally {
@@ -364,6 +373,7 @@ export default function HomePage() {
             <TourCard
               key={tour.id}
               tour={tour}
+              isAdmin={user?.role === "admin"}
               joiningId={joiningId}
               onJoin={handleJoinTour}
             />

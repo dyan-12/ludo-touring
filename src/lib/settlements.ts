@@ -4,6 +4,7 @@ export interface SettlementParticipant {
   user_id: number;
   name: string;
   motor_type: string;
+  phone?: string;
 }
 
 export interface SettlementExpense {
@@ -15,11 +16,26 @@ export interface SettlementExpense {
   created_at: string | Date;
 }
 
+export interface ParticipationPaymentItem {
+  id: number;
+  tour_id: number;
+  from_user_id: number;
+  to_user_id: number;
+  from_name: string;
+  to_name: string;
+  amount: number;
+  note: string | null;
+  created_at: string | Date;
+}
+
 export interface ParticipantBalance {
   user_id: number;
   name: string;
   motor_type: string;
-  paid: number;
+  phone?: string;
+  paid: number; // total talangan pengeluaran
+  contribution_paid: number; // total bayar partisipasi
+  contribution_received: number; // total diterima dari bayar partisipasi
   share: number;
   net: number;
 }
@@ -34,6 +50,7 @@ export interface SettlementTransfer {
 
 export interface SettlementSummary {
   total_amount: number;
+  total_contributions: number;
   participant_count: number;
   per_person_share: number;
   balances: ParticipantBalance[];
@@ -42,9 +59,14 @@ export interface SettlementSummary {
 
 export function calculateSettlement(
   participants: SettlementParticipant[],
-  expenseList: SettlementExpense[]
+  expenseList: SettlementExpense[],
+  contributions: ParticipationPaymentItem[] = []
 ): SettlementSummary {
   const totalAmount = expenseList.reduce((sum, item) => sum + item.amount, 0);
+  const totalContributions = contributions.reduce(
+    (sum, item) => sum + item.amount,
+    0
+  );
   const participantCount = participants.length;
   const exactShare = participantCount > 0 ? totalAmount / participantCount : 0;
   const perPersonShare = participantCount > 0 ? Math.ceil(exactShare) : 0;
@@ -54,14 +76,33 @@ export function calculateSettlement(
     paidMap.set(exp.paid_by, (paidMap.get(exp.paid_by) ?? 0) + exp.amount);
   }
 
+  const contribPaidMap = new Map<number, number>();
+  const contribReceivedMap = new Map<number, number>();
+  for (const pay of contributions) {
+    contribPaidMap.set(
+      pay.from_user_id,
+      (contribPaidMap.get(pay.from_user_id) ?? 0) + pay.amount
+    );
+    contribReceivedMap.set(
+      pay.to_user_id,
+      (contribReceivedMap.get(pay.to_user_id) ?? 0) + pay.amount
+    );
+  }
+
   const balances: ParticipantBalance[] = participants.map((participant) => {
     const paid = paidMap.get(participant.user_id) ?? 0;
-    const net = Math.round(paid - exactShare);
+    const contributionPaid = contribPaidMap.get(participant.user_id) ?? 0;
+    const contributionReceived = contribReceivedMap.get(participant.user_id) ?? 0;
+    const effectivePaid = paid + contributionPaid - contributionReceived;
+    const net = Math.round(effectivePaid - exactShare);
     return {
       user_id: participant.user_id,
       name: participant.name,
       motor_type: participant.motor_type,
+      phone: participant.phone,
       paid,
+      contribution_paid: contributionPaid,
+      contribution_received: contributionReceived,
       share: perPersonShare,
       net,
     };
@@ -105,6 +146,7 @@ export function calculateSettlement(
 
   return {
     total_amount: totalAmount,
+    total_contributions: totalContributions,
     participant_count: participantCount,
     per_person_share: perPersonShare,
     balances,
@@ -115,7 +157,8 @@ export function calculateSettlement(
 export function buildExpenseWhatsAppText(
   tour: { title: string; tour_code: string; destination: string; date: string | Date },
   summary: SettlementSummary,
-  expenseList: SettlementExpense[]
+  expenseList: SettlementExpense[],
+  contributions: ParticipationPaymentItem[] = []
 ): string {
   const lines: string[] = [
     `*REKAP PATUNGAN LUDO TOURING*`,
@@ -130,14 +173,25 @@ export function buildExpenseWhatsAppText(
   ];
 
   if (expenseList.length > 0) {
-    lines.push("", "*Rincian Nota:*");
+    lines.push("", "*Rincian Pengeluaran:*");
     for (const item of expenseList) {
       lines.push(`- ${item.title}: ${formatRupiah(item.amount)} (talangan ${item.payer_name})`);
     }
   }
 
+  if (contributions.length > 0) {
+    lines.push("", "*Riwayat Bayar Partisipasi:*");
+    for (const pay of contributions) {
+      lines.push(
+        `- ${pay.from_name} -> ${pay.to_name}: ${formatRupiah(pay.amount)}${
+          pay.note ? ` (${pay.note})` : ""
+        }`
+      );
+    }
+  }
+
   if (summary.transfers.length > 0) {
-    lines.push("", "*Instruksi Pelunasan (Transfer):*");
+    lines.push("", "*Sisa Pelunasan (Siapa Bayar Siapa):*");
     for (const tr of summary.transfers) {
       lines.push(`- ${tr.from_name} -> ${tr.to_name}: ${formatRupiah(tr.amount)}`);
     }
@@ -146,6 +200,53 @@ export function buildExpenseWhatsAppText(
   }
 
   lines.push("", "Dikirim dari Ludo Touring (https://ludo-touring.vercel.app)");
+  return lines.join("\n");
+}
+
+export function buildMemberWhatsAppText(params: {
+  tour: { title: string; tour_code: string; destination: string; date: string | Date };
+  member: ParticipantBalance;
+  summary: SettlementSummary;
+  memberExpenses: SettlementExpense[];
+  memberPayments: ParticipationPaymentItem[];
+}): string {
+  const { tour, member, summary, memberExpenses, memberPayments } = params;
+  const statusLine =
+    member.net < -1
+      ? `Sisa Kurang Bayar: *${formatRupiah(Math.abs(member.net))}*`
+      : member.net > 1
+      ? `Kelebihan Talangan (Akan Diterima): *${formatRupiah(member.net)}*`
+      : `Status Patungan: *LUNAS / IMPAS*`;
+
+  const lines: string[] = [
+    `*RINCIAN PATUNGAN RIDER — LUDO TOURING*`,
+    `Halo *${member.name}* (${member.motor_type}),`,
+    `Touring: ${tour.title} (${tour.tour_code})`,
+    `Tujuan: ${tour.destination}`,
+    `Tanggal: ${formatDateTimeID(tour.date)}`,
+    ``,
+    `Total Biaya Rombongan: ${formatRupiah(summary.total_amount)} (${summary.participant_count} rider)`,
+    `Jatah Patungan Rata: ${formatRupiah(member.share)}`,
+    `Total Talangan Anda: ${formatRupiah(member.paid)}`,
+    `Sudah Bayar Partisipasi: ${formatRupiah(member.contribution_paid)}`,
+    statusLine,
+  ];
+
+  if (memberExpenses.length > 0) {
+    lines.push("", "*Catatan Pengeluaran Anda:*");
+    for (const exp of memberExpenses) {
+      lines.push(`- ${exp.title}: ${formatRupiah(exp.amount)}`);
+    }
+  }
+
+  if (memberPayments.length > 0) {
+    lines.push("", "*Pembayaran Partisipasi Anda:*");
+    for (const pay of memberPayments) {
+      lines.push(`- Ke ${pay.to_name}: ${formatRupiah(pay.amount)}`);
+    }
+  }
+
+  lines.push("", "Terima kasih! Cek detail di https://ludo-touring.vercel.app");
   return lines.join("\n");
 }
 

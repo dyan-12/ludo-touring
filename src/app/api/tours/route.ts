@@ -92,7 +92,14 @@ export async function GET(req: Request) {
 
     const participantStats = new Map<
       number,
-      { count: number; sosCount: number; isJoined: boolean; myRole: string | null }
+      {
+        count: number;
+        pendingCount: number;
+        sosCount: number;
+        isJoined: boolean;
+        myRole: string | null;
+        myApprovalStatus: string | null;
+      }
     >();
 
     if (tourIds.length > 0) {
@@ -101,6 +108,7 @@ export async function GET(req: Request) {
           tour_id: tourParticipants.tour_id,
           user_id: tourParticipants.user_id,
           role: tourParticipants.role,
+          approval_status: tourParticipants.approval_status,
           is_sos: tourParticipants.is_sos,
         })
         .from(tourParticipants)
@@ -109,21 +117,29 @@ export async function GET(req: Request) {
       for (const p of pRows) {
         const prev = participantStats.get(p.tour_id) ?? {
           count: 0,
+          pendingCount: 0,
           sosCount: 0,
           isJoined: false,
           myRole: null,
+          myApprovalStatus: null,
         };
-        prev.count += 1;
-        if (p.is_sos) prev.sosCount += 1;
+        if (p.approval_status === "approved") {
+          prev.count += 1;
+          if (p.is_sos) prev.sosCount += 1;
+        } else if (p.approval_status === "pending") {
+          prev.pendingCount += 1;
+        }
         if (currentUser && p.user_id === currentUser.id) {
-          prev.isJoined = true;
-          prev.myRole = p.role;
+          prev.myApprovalStatus = p.approval_status;
+          if (p.approval_status === "approved") {
+            prev.isJoined = true;
+            prev.myRole = p.role;
+          }
         }
         participantStats.set(p.tour_id, prev);
       }
     }
 
-    // Ringkasan metrik global untuk grid 3 kolom
     const [totalAllRow] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(tours);
@@ -137,23 +153,32 @@ export async function GET(req: Request) {
       const [joinedRow] = await db
         .select({ count: sql<number>`count(*)::int` })
         .from(tourParticipants)
-        .where(eq(tourParticipants.user_id, currentUser.id));
+        .where(
+          and(
+            eq(tourParticipants.user_id, currentUser.id),
+            eq(tourParticipants.approval_status, "approved")
+          )
+        );
       joinedCount = joinedRow?.count ?? 0;
     }
 
     const items = tourRows.map((t) => {
       const stats = participantStats.get(t.id) ?? {
         count: 0,
+        pendingCount: 0,
         sosCount: 0,
         isJoined: false,
         myRole: null,
+        myApprovalStatus: null,
       };
       return {
         ...t,
         participant_count: stats.count,
+        pending_count: stats.pendingCount,
         sos_count: stats.sosCount,
         is_joined: stats.isJoined,
         my_role: stats.myRole,
+        my_approval_status: stats.myApprovalStatus,
       };
     });
 
@@ -237,7 +262,6 @@ export async function POST(req: Request) {
 
     const db = getDb();
 
-    // Retry jika terjadi race condition pada tour_code unik
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const tourCode = await generateNextTourCode();
       try {
@@ -255,11 +279,11 @@ export async function POST(req: Request) {
           })
           .returning();
 
-        // Pembuat acara otomatis bergabung sebagai Road Captain
         await db.insert(tourParticipants).values({
           tour_id: created.id,
           user_id: currentUser.id,
           role: "Road Captain",
+          approval_status: "approved",
           is_sos: false,
         });
 
