@@ -7,6 +7,7 @@ const config: CapacitorConfig = {
   server: {
     url: "https://ludo-touring.vercel.app",
     cleartext: false,
+    errorPath: "index.html",
     allowNavigation: ["ludo-touring.vercel.app", "*.vercel.app"],
   },
   android: {
