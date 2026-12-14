@@ -53,9 +53,9 @@ interface RenderNode {
 }
 
 const DEFAULT_CENTER: [number, number] = [-6.9175, 107.6191];
-const PRIMARY_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const FALLBACK_TILE_URL =
-  "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
+const PRIMARY_TILE_URL =
+  "https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}";
+const FALLBACK_TILE_URL = "/api/map-tiles/{z}/{x}/{y}";
 
 function escapeHtml(raw: string | null | undefined): string {
   return String(raw ?? "")
@@ -351,7 +351,8 @@ function LeafletMapCanvas({
     let errorCount = 0;
 
     const tileLayer = L.tileLayer(PRIMARY_TILE_URL, {
-      maxZoom: 19,
+      subdomains: ["0", "1", "2", "3"],
+      maxZoom: 20,
       keepBuffer: 4,
       updateWhenIdle: false,
     }).addTo(map);
@@ -718,7 +719,7 @@ function LeafletMapCanvas({
               width: "100vw",
               height: "100dvh",
               zIndex: 99999,
-              backgroundColor: "#e5e7eb",
+              backgroundColor: "#18181b",
             }
           : undefined
       }
@@ -736,8 +737,8 @@ function LeafletMapCanvas({
         ref={containerRef}
         style={
           isFullScreen
-            ? { width: "100vw", height: "100dvh", backgroundColor: "#e5e7eb" }
-            : { backgroundColor: "#e5e7eb" }
+            ? { width: "100vw", height: "100dvh", backgroundColor: "#18181b" }
+            : { backgroundColor: "#18181b" }
         }
         className={`${
           isFullScreen ? "h-full w-full" : "h-[360px] w-full sm:h-[440px]"

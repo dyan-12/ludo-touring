@@ -91,10 +91,17 @@ button:active:not(:disabled) {
   animation: sos-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
 }
 
-/* Penyesuaian Leaflet dark mode popups */
+/* Penyesuaian Leaflet dark mode popups & proteksi tile dari reset Tailwind */
 .leaflet-container {
-  background: #0d0e12;
+  background: #18181b;
   font-family: inherit;
+}
+
+.leaflet-container img.leaflet-tile,
+.leaflet-container img.leaflet-marker-icon,
+.leaflet-container img.leaflet-marker-shadow {
+  max-width: none !important;
+  max-height: none !important;
 }
 
 .ludo-dark-popup .leaflet-popup-content-wrapper,
