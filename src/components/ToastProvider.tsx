@@ -33,8 +33,12 @@ export interface AuthUser {
   username?: string | null;
   email: string;
   motor_type: string;
+  plate_number?: string | null;
   phone: string;
   role?: string;
+  default_tandem_mode?: string;
+  default_tandem_user_id?: number | null;
+  default_tandem_name?: string | null;
   tracking_token?: string | null;
   avatar_url?: string | null;
   created_at?: string;

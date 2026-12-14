@@ -101,44 +101,227 @@ export async function loadTourParticipantsDetailed(tourId: number) {
       lng: tourParticipants.lng,
       is_sos: tourParticipants.is_sos,
       sos_message: tourParticipants.sos_message,
+      tandem_mode: tourParticipants.tandem_mode,
+      tandem_user_id: tourParticipants.tandem_user_id,
+      tandem_name: tourParticipants.tandem_name,
+      tandem_motor: tourParticipants.tandem_motor,
       updated_at: tourParticipants.updated_at,
       name: users.name,
       motor_type: users.motor_type,
+      plate_number: users.plate_number,
       phone: users.phone,
       avatar_url: users.avatar_url,
       last_seen_at: users.last_seen_at,
       last_map_at: users.last_map_at,
+      user_lat: users.lat,
+      user_lng: users.lng,
+      default_tandem_mode: users.default_tandem_mode,
+      default_tandem_user_id: users.default_tandem_user_id,
+      default_tandem_name: users.default_tandem_name,
     })
     .from(tourParticipants)
     .innerJoin(users, eq(tourParticipants.user_id, users.id))
     .where(eq(tourParticipants.tour_id, tourId))
     .orderBy(asc(tourParticipants.id));
 
-  const enriched = rows.map((row) => ({
-    id: row.id,
-    tour_id: row.tour_id,
-    user_id: row.user_id,
-    role: row.role,
-    approval_status: row.approval_status,
-    lat: row.lat,
-    lng: row.lng,
-    is_sos: row.is_sos,
-    sos_message: row.sos_message,
-    updated_at: row.updated_at,
-    name: row.name,
-    motor_type: row.motor_type,
-    phone: row.phone,
-    avatar_url: row.avatar_url,
-    is_online: isParticipantOnline({
+  // Siapkan lookup user terdaftar bila pasangan default/per-tour adalah member terdaftar
+  const allUsersRows = await db
+    .select({
+      id: users.id,
+      name: users.name,
+      motor_type: users.motor_type,
+      plate_number: users.plate_number,
+      avatar_url: users.avatar_url,
+      lat: users.lat,
+      lng: users.lng,
+      last_seen_at: users.last_seen_at,
+      last_map_at: users.last_map_at,
+    })
+    .from(users);
+
+  const userDirMap = new Map<number, (typeof allUsersRows)[number]>();
+  for (const u of allUsersRows) {
+    userDirMap.set(u.id, u);
+  }
+
+  const baseEnriched = rows.map((row) => {
+    const rawOnline = isParticipantOnline({
       last_seen_at: row.last_seen_at,
       last_map_at: row.last_map_at,
       updated_at: row.updated_at,
-    }),
-  }));
+    });
+    const resolvedMode =
+      row.tandem_mode && row.tandem_mode !== "solo"
+        ? row.tandem_mode
+        : row.default_tandem_mode || "solo";
+    const resolvedPartnerId =
+      row.tandem_mode !== "solo"
+        ? row.tandem_user_id
+        : row.default_tandem_user_id;
+    const resolvedCustomName =
+      row.tandem_mode !== "solo"
+        ? row.tandem_name
+        : row.default_tandem_name;
+    const defaultMotorWithPlate = row.plate_number
+      ? `${row.motor_type} Plat ${row.plate_number}`
+      : row.motor_type;
+    const resolvedMotor =
+      row.tandem_motor && row.tandem_motor.trim()
+        ? row.tandem_motor.trim()
+        : defaultMotorWithPlate;
+
+    return {
+      id: row.id,
+      tour_id: row.tour_id,
+      user_id: row.user_id,
+      role: row.role,
+      approval_status: row.approval_status,
+      lat: row.lat ?? row.user_lat ?? null,
+      lng: row.lng ?? row.user_lng ?? null,
+      is_sos: row.is_sos,
+      sos_message: row.sos_message,
+      updated_at: row.updated_at,
+      name: row.name,
+      motor_type: row.motor_type,
+      plate_number: row.plate_number,
+      phone: row.phone,
+      avatar_url: row.avatar_url,
+      last_seen_at: row.last_seen_at,
+      last_map_at: row.last_map_at,
+      is_online: rawOnline,
+      raw_online: rawOnline,
+      tandem_mode: resolvedMode,
+      tandem_user_id: resolvedPartnerId ?? null,
+      tandem_name: resolvedCustomName ?? null,
+      tandem_motor: resolvedMotor,
+    };
+  });
+
+  // Hubungkan pasangan mutual (misal A pilih B -> B juga terhubung dengan A)
+  const byUserId = new Map<number, (typeof baseEnriched)[number]>();
+  for (const item of baseEnriched) {
+    if (item.approval_status === "approved") {
+      byUserId.set(item.user_id, item);
+    }
+  }
+
+  const finalEnriched = baseEnriched.map((item) => {
+    let partnerUserId =
+      item.tandem_mode === "member" ? item.tandem_user_id : null;
+    let effectiveMode = item.tandem_mode;
+
+    if (!partnerUserId && item.approval_status === "approved") {
+      for (const other of baseEnriched) {
+        if (
+          other.approval_status === "approved" &&
+          other.user_id !== item.user_id &&
+          other.tandem_mode === "member" &&
+          other.tandem_user_id === item.user_id
+        ) {
+          partnerUserId = other.user_id;
+          effectiveMode = "member";
+          break;
+        }
+      }
+    }
+
+    let partnerName: string | null =
+      effectiveMode === "custom" ? item.tandem_name : null;
+    let partnerAvatar: string | null = null;
+    let partnerOnline = false;
+    let effectiveLat = item.lat;
+    let effectiveLng = item.lng;
+    let effectiveOnline = item.raw_online;
+    let tandemViaOnlinePartner = false;
+    let effectiveUpdatedAt = item.updated_at;
+    let motorLabel = item.tandem_motor;
+
+    if (effectiveMode === "member" && partnerUserId && partnerUserId !== item.user_id) {
+      const partnerInTour = byUserId.get(partnerUserId);
+      const partnerDir = userDirMap.get(partnerUserId);
+      if (partnerInTour) {
+        partnerName = partnerInTour.name;
+        partnerAvatar = partnerInTour.avatar_url ?? null;
+        partnerOnline = partnerInTour.raw_online;
+
+        if (!motorLabel || motorLabel === item.motor_type) {
+          if (partnerInTour.tandem_motor) {
+            motorLabel = partnerInTour.tandem_motor;
+          }
+        }
+
+        const pLat = partnerInTour.lat;
+        const pLng = partnerInTour.lng;
+        const iTs = new Date(item.updated_at).getTime();
+        const pTs = new Date(partnerInTour.updated_at).getTime();
+
+        // Jika salah satu offline, ikuti radar & lokasi pasangan yang online
+        if (!item.raw_online && partnerInTour.raw_online) {
+          effectiveOnline = true;
+          tandemViaOnlinePartner = true;
+          if (pLat !== null && pLng !== null) {
+            effectiveLat = pLat;
+            effectiveLng = pLng;
+            effectiveUpdatedAt = partnerInTour.updated_at;
+          }
+        } else if (item.raw_online && !partnerInTour.raw_online) {
+          effectiveOnline = true;
+        } else if (pLat !== null && pLng !== null && (effectiveLat === null || pTs > iTs)) {
+          effectiveLat = pLat;
+          effectiveLng = pLng;
+          effectiveUpdatedAt = partnerInTour.updated_at;
+        }
+      } else if (partnerDir) {
+        partnerName = partnerDir.name;
+        partnerAvatar = partnerDir.avatar_url ?? null;
+        const dirOnline = isParticipantOnline({
+          last_seen_at: partnerDir.last_seen_at,
+          last_map_at: partnerDir.last_map_at,
+          updated_at: partnerDir.last_seen_at,
+        });
+        partnerOnline = dirOnline;
+        if (!item.raw_online && dirOnline) {
+          effectiveOnline = true;
+          tandemViaOnlinePartner = true;
+          if (partnerDir.lat !== null && partnerDir.lng !== null) {
+            effectiveLat = partnerDir.lat;
+            effectiveLng = partnerDir.lng;
+          }
+        }
+      }
+    }
+
+    return {
+      id: item.id,
+      tour_id: item.tour_id,
+      user_id: item.user_id,
+      role: item.role,
+      approval_status: item.approval_status,
+      lat: effectiveLat,
+      lng: effectiveLng,
+      is_sos: item.is_sos,
+      sos_message: item.sos_message,
+      updated_at: effectiveUpdatedAt,
+      name: item.name,
+      motor_type: item.motor_type,
+      plate_number: item.plate_number,
+      phone: item.phone,
+      avatar_url: item.avatar_url,
+      is_online: effectiveOnline,
+      raw_online: item.raw_online,
+      tandem_mode: effectiveMode,
+      tandem_user_id: partnerUserId,
+      tandem_name: partnerName,
+      tandem_partner_avatar: partnerAvatar,
+      tandem_partner_online: partnerOnline,
+      tandem_motor: motorLabel,
+      tandem_via_partner: tandemViaOnlinePartner,
+    };
+  });
 
   return {
-    approved: enriched.filter((p) => p.approval_status === "approved"),
-    pending: enriched.filter((p) => p.approval_status === "pending"),
+    approved: finalEnriched.filter((p) => p.approval_status === "approved"),
+    pending: finalEnriched.filter((p) => p.approval_status === "pending"),
   };
 }
 

@@ -1,13 +1,14 @@
 import { and, eq, ne } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { users } from "@/db/schema";
+import { tourParticipants, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import {
   cleanPhone,
   cleanText,
   cleanUsername,
   isValidUsername,
+  parsePositiveInt,
 } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
@@ -70,8 +71,12 @@ export async function PATCH(req: Request) {
           username: users.username,
           email: users.email,
           motor_type: users.motor_type,
+          plate_number: users.plate_number,
           phone: users.phone,
           role: users.role,
+          default_tandem_mode: users.default_tandem_mode,
+          default_tandem_user_id: users.default_tandem_user_id,
+          default_tandem_name: users.default_tandem_name,
           tracking_token: users.tracking_token,
           avatar_url: users.avatar_url,
           created_at: users.created_at,
@@ -81,9 +86,36 @@ export async function PATCH(req: Request) {
 
     const name = cleanText(body?.name, 80);
     const motorType = cleanText(body?.motor_type, 80);
+    const plateNumber =
+      body?.plate_number !== undefined
+        ? cleanText(body.plate_number, 32).toUpperCase() || null
+        : current.plate_number ?? null;
     const phone = cleanPhone(body?.phone);
     const usernameInput =
       typeof body?.username === "string" ? cleanUsername(body.username) : null;
+
+    let defaultTandemMode = current.default_tandem_mode ?? "solo";
+    let defaultTandemUserId = current.default_tandem_user_id ?? null;
+    let defaultTandemName = current.default_tandem_name ?? null;
+
+    if (body?.default_tandem_mode !== undefined) {
+      const modeRaw = String(body.default_tandem_mode);
+      defaultTandemMode =
+        modeRaw === "member" || modeRaw === "custom" ? modeRaw : "solo";
+      if (defaultTandemMode === "solo") {
+        defaultTandemUserId = null;
+        defaultTandemName = null;
+      } else if (defaultTandemMode === "member") {
+        const pid = parsePositiveInt(body?.default_tandem_user_id);
+        defaultTandemUserId = pid && pid !== current.id ? pid : null;
+        if (!defaultTandemUserId) defaultTandemMode = "solo";
+        defaultTandemName = null;
+      } else {
+        defaultTandemName = cleanText(body?.default_tandem_name, 80) || null;
+        if (!defaultTandemName) defaultTandemMode = "solo";
+        defaultTandemUserId = null;
+      }
+    }
 
     if (!name || name.length < 2) {
       return NextResponse.json(
@@ -139,13 +171,21 @@ export async function PATCH(req: Request) {
       name: string;
       username: string | null;
       motor_type: string;
+      plate_number: string | null;
       phone: string;
+      default_tandem_mode: string;
+      default_tandem_user_id: number | null;
+      default_tandem_name: string | null;
       avatar_url?: string | null;
     } = {
       name,
       username: nextUsername,
       motor_type: motorType,
+      plate_number: plateNumber,
       phone,
+      default_tandem_mode: defaultTandemMode,
+      default_tandem_user_id: defaultTandemUserId,
+      default_tandem_name: defaultTandemName,
     };
     if (avatarUrl !== undefined) {
       updatePayload.avatar_url = avatarUrl;
@@ -161,12 +201,31 @@ export async function PATCH(req: Request) {
         username: users.username,
         email: users.email,
         motor_type: users.motor_type,
+        plate_number: users.plate_number,
         phone: users.phone,
         role: users.role,
+        default_tandem_mode: users.default_tandem_mode,
+        default_tandem_user_id: users.default_tandem_user_id,
+        default_tandem_name: users.default_tandem_name,
         tracking_token: users.tracking_token,
         avatar_url: users.avatar_url,
         created_at: users.created_at,
       });
+
+    if (body?.default_tandem_mode !== undefined) {
+      const motorWithPlate = plateNumber
+        ? `${motorType} Plat ${plateNumber}`
+        : motorType;
+      await db
+        .update(tourParticipants)
+        .set({
+          tandem_mode: defaultTandemMode,
+          tandem_user_id: defaultTandemUserId,
+          tandem_name: defaultTandemName,
+          tandem_motor: defaultTandemMode === "solo" ? null : motorWithPlate,
+        })
+        .where(eq(tourParticipants.user_id, current.id));
+    }
 
     return NextResponse.json({ user: updated });
   } catch (error) {

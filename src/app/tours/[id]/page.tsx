@@ -748,6 +748,7 @@ export default function TourDetailPage() {
           destLng={tour.dest_lng ?? null}
           onRoleUpdated={handleRoleUpdated}
           onVerificationHandled={handleVerificationHandled}
+          onParticipantsUpdated={handleParticipantsSynced}
         />
       )}
 

@@ -90,6 +90,14 @@ export function LiveRadarTab({
     () => participants.find((p) => p.user_id === currentUserId) ?? null,
     [participants, currentUserId]
   );
+  const destinationProp = useMemo(
+    () => ({
+      name: destinationName,
+      lat: destLat,
+      lng: destLng,
+    }),
+    [destinationName, destLat, destLng]
+  );
   const isRoadCaptain = myParticipant?.role === "Road Captain";
 
   const handleSaveDestination = useCallback(
@@ -572,11 +580,7 @@ export function LiveRadarTab({
       <RadarMap
         participants={participants}
         currentUserId={currentUserId}
-        destination={{
-          name: destinationName,
-          lat: destLat,
-          lng: destLng,
-        }}
+        destination={destinationProp}
         isRoadCaptain={isRoadCaptain}
         pickDestinationMode={pickDestMode}
         onPickDestination={(lat, lng) => void handleSaveDestination(lat, lng)}

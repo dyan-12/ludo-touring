@@ -14,6 +14,7 @@ import {
   Shield,
   Trash2,
   User,
+  Users,
 } from "lucide-react";
 import { useApp } from "@/components/ToastProvider";
 import { invalidateCacheByPrefix } from "@/lib/cache";
@@ -38,7 +39,14 @@ export default function ProfilePage() {
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
   const [motorType, setMotorType] = useState("");
+  const [plateNumber, setPlateNumber] = useState("");
   const [phone, setPhone] = useState("");
+  const [tandemMode, setTandemMode] = useState<"solo" | "member" | "custom">("solo");
+  const [tandemUserId, setTandemUserId] = useState("");
+  const [tandemCustomName, setTandemCustomName] = useState("");
+  const [directoryMembers, setDirectoryMembers] = useState<
+    Array<{ id: number; name: string; motor_type: string; plate_number?: string | null }>
+  >([]);
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [regeneratingToken, setRegeneratingToken] = useState(false);
@@ -130,9 +138,25 @@ export default function ProfilePage() {
       setName(user.name);
       setUsername(user.username ?? "");
       setMotorType(user.motor_type);
+      setPlateNumber(user.plate_number ?? "");
       setPhone(user.phone);
+      const m = user.default_tandem_mode;
+      setTandemMode(m === "member" || m === "custom" ? m : "solo");
+      setTandemUserId(
+        user.default_tandem_user_id ? String(user.default_tandem_user_id) : ""
+      );
+      setTandemCustomName(user.default_tandem_name ?? "");
     }
   }, [user]);
+
+  useEffect(() => {
+    fetch("/api/members/directory", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.members)) setDirectoryMembers(d.members);
+      })
+      .catch(() => undefined);
+  }, []);
 
   const handleSave = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -147,7 +171,13 @@ export default function ProfilePage() {
           name: name.trim(),
           username: username.trim().toLowerCase(),
           motor_type: motorType.trim(),
+          plate_number: plateNumber.trim().toUpperCase(),
           phone: phone.trim(),
+          default_tandem_mode: tandemMode,
+          default_tandem_user_id:
+            tandemMode === "member" && tandemUserId ? Number(tandemUserId) : null,
+          default_tandem_name:
+            tandemMode === "custom" ? tandemCustomName.trim() : null,
         }),
       });
       const data = await res.json();
@@ -293,18 +323,93 @@ export default function ProfilePage() {
             </div>
           </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-zinc-300">
-              Jenis / Tipe Motor
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                Jenis / Tipe Motor
+              </label>
+              <input
+                type="text"
+                required
+                value={motorType}
+                onChange={(e) => setMotorType(e.target.value)}
+                placeholder="Contoh: NMAX Biru"
+                className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3.5 py-2.5 text-sm text-white focus:border-orange-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                Plat Nomor (Opsional)
+              </label>
+              <input
+                type="text"
+                value={plateNumber}
+                onChange={(e) => setPlateNumber(e.target.value.toUpperCase())}
+                placeholder="Contoh: BK 1234 AIW"
+                className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3.5 py-2.5 text-sm uppercase text-white focus:border-orange-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2.5 rounded-2xl border border-zinc-800 bg-obsidian-950/70 p-3.5">
+            <label className="flex items-center gap-1.5 text-xs font-bold text-zinc-200">
+              <Users className="h-3.5 w-3.5 text-sky-400" />
+              Boncengan / Pasangan Default
             </label>
-            <input
-              type="text"
-              required
-              value={motorType}
-              onChange={(e) => setMotorType(e.target.value)}
-              placeholder="Contoh: Honda ADV 160"
-              className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3.5 py-2.5 text-sm text-white focus:border-orange-500 focus:outline-none"
-            />
+            <p className="text-[11px] text-zinc-400">
+              Jika memilih member terdaftar, lingkaran Live Radar otomatis bergabung &amp; tetap aktif selama salah satu pasangan online.
+            </p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {[
+                { key: "solo", label: "Sendiri" },
+                { key: "member", label: "Pilih Member" },
+                { key: "custom", label: "Ketik Nama" },
+              ].map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() =>
+                    setTandemMode(opt.key as "solo" | "member" | "custom")
+                  }
+                  className={`rounded-lg border px-2 py-2 text-[11px] font-bold transition ${
+                    tandemMode === opt.key
+                      ? "border-sky-500 bg-sky-500/20 text-sky-200"
+                      : "border-zinc-700 bg-obsidian-900 text-zinc-400"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {tandemMode === "member" && (
+              <select
+                value={tandemUserId}
+                onChange={(e) => setTandemUserId(e.target.value)}
+                className="w-full rounded-xl border border-zinc-700 bg-obsidian-900 px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
+              >
+                <option value="">-- Pilih Member Terdaftar --</option>
+                {directoryMembers
+                  .filter((m) => m.id !== user.id)
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.motor_type}
+                      {m.plate_number ? ` • ${m.plate_number}` : ""})
+                    </option>
+                  ))}
+              </select>
+            )}
+
+            {tandemMode === "custom" && (
+              <input
+                type="text"
+                value={tandemCustomName}
+                onChange={(e) => setTandemCustomName(e.target.value)}
+                placeholder="Nama pasangan (jika tidak terdaftar)"
+                className="w-full rounded-xl border border-zinc-700 bg-obsidian-900 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-sky-500 focus:outline-none"
+              />
+            )}
           </div>
 
           <div>

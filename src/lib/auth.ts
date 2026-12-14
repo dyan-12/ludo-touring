@@ -22,8 +22,12 @@ export interface SafeUser {
   username: string | null;
   email: string;
   motor_type: string;
+  plate_number?: string | null;
   phone: string;
   role: string;
+  default_tandem_mode?: string;
+  default_tandem_user_id?: number | null;
+  default_tandem_name?: string | null;
   tracking_token?: string | null;
   avatar_url?: string | null;
   created_at: Date;
@@ -121,8 +125,12 @@ export async function getCurrentUser(): Promise<SafeUser | null> {
       username: users.username,
       email: users.email,
       motor_type: users.motor_type,
+      plate_number: users.plate_number,
       phone: users.phone,
       role: users.role,
+      default_tandem_mode: users.default_tandem_mode,
+      default_tandem_user_id: users.default_tandem_user_id,
+      default_tandem_name: users.default_tandem_name,
       tracking_token: users.tracking_token,
       avatar_url: users.avatar_url,
       created_at: users.created_at,

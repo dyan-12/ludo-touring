@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import { Check, Crown, Phone, ShieldAlert, UserCheck, UserCog, X } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Bike, Check, Crown, Phone, ShieldAlert, UserCheck, UserCog, Users, X } from "lucide-react";
 import {
   ARRIVAL_RADIUS_METERS,
   ROLE_META,
@@ -25,9 +25,25 @@ export interface ParticipantItem {
   updated_at: string;
   name: string;
   motor_type: string;
+  plate_number?: string | null;
   phone: string;
   avatar_url?: string | null;
   is_online?: boolean;
+  raw_online?: boolean;
+  tandem_mode?: string;
+  tandem_user_id?: number | null;
+  tandem_name?: string | null;
+  tandem_partner_avatar?: string | null;
+  tandem_partner_online?: boolean;
+  tandem_motor?: string | null;
+  tandem_via_partner?: boolean;
+}
+
+interface DirectoryMember {
+  id: number;
+  name: string;
+  motor_type: string;
+  plate_number?: string | null;
 }
 
 interface ParticipantsTabProps {
@@ -43,6 +59,7 @@ interface ParticipantsTabProps {
     participantId: number,
     decision: "approved" | "rejected"
   ) => void;
+  onParticipantsUpdated?: (participants: ParticipantItem[]) => void;
 }
 
 function getInitials(name: string): string {
@@ -62,10 +79,94 @@ export function ParticipantsTab({
   destLng = null,
   onRoleUpdated,
   onVerificationHandled,
+  onParticipantsUpdated,
 }: ParticipantsTabProps) {
   const { showToast } = useApp();
   const [updatingId, setUpdatingId] = useState<number | null>(null);
   const [verifyingId, setVerifyingId] = useState<number | null>(null);
+
+  // Modal Boncengan
+  const [tandemTarget, setTandemTarget] = useState<ParticipantItem | null>(null);
+  const [tandemMode, setTandemMode] = useState<"solo" | "member" | "custom">("solo");
+  const [tandemPartnerId, setTandemPartnerId] = useState<string>("");
+  const [tandemCustomName, setTandemCustomName] = useState<string>("");
+  const [tandemMotor, setTandemMotor] = useState<string>("");
+  const [savingTandem, setSavingTandem] = useState<boolean>(false);
+  const [directoryMembers, setDirectoryMembers] = useState<DirectoryMember[]>([]);
+
+  useEffect(() => {
+    if (!tandemTarget) return;
+    fetch("/api/members/directory", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.members)) {
+          setDirectoryMembers(d.members);
+        }
+      })
+      .catch(() => undefined);
+  }, [tandemTarget]);
+
+  const openTandemModal = (p: ParticipantItem) => {
+    const mode =
+      p.tandem_mode === "member" || p.tandem_mode === "custom"
+        ? p.tandem_mode
+        : "solo";
+    setTandemTarget(p);
+    setTandemMode(mode);
+    setTandemPartnerId(p.tandem_user_id ? String(p.tandem_user_id) : "");
+    setTandemCustomName(mode === "custom" ? p.tandem_name ?? "" : "");
+    const defaultMotor = p.plate_number
+      ? `${p.motor_type} Plat ${p.plate_number}`
+      : p.motor_type;
+    setTandemMotor(p.tandem_motor || defaultMotor);
+  };
+
+  const handleSaveTandem = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!tandemTarget || savingTandem) return;
+
+    if (tandemMode === "member" && !tandemPartnerId) {
+      showToast("Pilih member pasangan boncengan terlebih dahulu.", "warning");
+      return;
+    }
+    if (tandemMode === "custom" && !tandemCustomName.trim()) {
+      showToast("Ketik nama pasangan boncengan terlebih dahulu.", "warning");
+      return;
+    }
+
+    setSavingTandem(true);
+    try {
+      const res = await fetch(
+        `/api/tours/${tourId}/participants/${tandemTarget.id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tandem_mode: tandemMode,
+            tandem_user_id:
+              tandemMode === "member" ? Number(tandemPartnerId) : null,
+            tandem_name:
+              tandemMode === "custom" ? tandemCustomName.trim() : null,
+            tandem_motor: tandemMotor.trim() || null,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data?.error ?? "Gagal menyimpan pengaturan boncengan.", "error");
+        return;
+      }
+      if (Array.isArray(data?.participants)) {
+        onParticipantsUpdated?.(data.participants);
+      }
+      setTandemTarget(null);
+      showToast("Pengaturan boncengan berhasil disimpan!", "success");
+    } catch {
+      showToast("Koneksi gagal saat menyimpan boncengan.", "error");
+    } finally {
+      setSavingTandem(false);
+    }
+  };
 
   const handleRoleChange = async (participantId: number, newRole: TourRole) => {
     if (!isCreator || updatingId !== null) return;
@@ -127,22 +228,25 @@ export function ParticipantsTab({
       }
       showToast(
         decision === "approved"
-          ? `${participant.name} resmi disetujui masuk rombongan!`
-          : `Permintaan ${participant.name} ditolak.`,
+          ? `${participant.name} disetujui masuk rombongan!`
+          : `Permintaan gabung ${participant.name} ditolak.`,
         decision === "approved" ? "success" : "info"
       );
     } catch {
-      showToast("Koneksi gagal saat memverifikasi.", "error");
+      showToast("Koneksi gagal saat memverifikasi peserta.", "error");
     } finally {
       setVerifyingId(null);
     }
   };
 
+  const selectableMembers = directoryMembers.filter(
+    (m) => tandemTarget && m.id !== tandemTarget.user_id
+  );
+
   return (
     <div className="space-y-4">
-      {/* Panel Verifikasi Gabung Rombongan (Khusus Admin / Pembuat Acara) */}
       {isCreator && pendingParticipants.length > 0 && (
-        <div className="rounded-2xl border border-amber-500/50 bg-amber-500/10 p-4">
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4">
           <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-300">
             <UserCheck className="h-4 w-4" />
             <span>
@@ -192,7 +296,7 @@ export function ParticipantsTab({
           <UserCog className="h-4 w-4 text-orange-400" />
           <span>
             {isCreator
-              ? "Anda dapat memverifikasi peserta baru dan mengatur peran tiap rider di jalan."
+              ? "Anda dapat memverifikasi peserta baru, mengatur peran, dan boncengan."
               : "Daftar susunan rombongan terverifikasi."}
           </span>
         </div>
@@ -220,6 +324,10 @@ export function ParticipantsTab({
               p.lng !== null &&
               calculateDistanceMeters(p.lat, p.lng, destLat, destLng) <=
                 ARRIVAL_RADIUS_METERS;
+            const isTandem =
+              (p.tandem_mode === "member" || p.tandem_mode === "custom") &&
+              Boolean(p.tandem_name);
+            const canEditTandem = isMe || isCreator;
 
             return (
               <div
@@ -234,10 +342,11 @@ export function ParticipantsTab({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="flex min-w-0 flex-1 items-center gap-3">
-                    {/* Avatar dengan ring Road Captain biru + ring Online hijau / Offline merah */}
                     <div
                       className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${
-                        isRoadCaptain ? "ring-2 ring-blue-500 ring-offset-2 ring-offset-obsidian-900" : ""
+                        isRoadCaptain
+                          ? "ring-2 ring-blue-500 ring-offset-2 ring-offset-obsidian-900"
+                          : ""
                       }`}
                     >
                       <div
@@ -273,7 +382,8 @@ export function ParticipantsTab({
                         )}
                       </div>
                       <p className="mt-0.5 text-xs text-zinc-400">
-                        {p.motor_type} •{" "}
+                        {p.motor_type}
+                        {p.plate_number ? ` (${p.plate_number})` : ""} •{" "}
                         <span
                           className={
                             p.is_online
@@ -281,7 +391,11 @@ export function ParticipantsTab({
                               : "font-semibold text-red-400"
                           }
                         >
-                          {p.is_online ? "Online" : "Offline"}
+                          {p.is_online
+                            ? p.tandem_via_partner
+                              ? `Online (Radar ${p.tandem_name?.split(" ")[0]})`
+                              : "Online"
+                            : "Offline"}
                         </span>
                         {hasArrived && (
                           <span className="ml-1.5 inline-flex items-center gap-0.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
@@ -298,6 +412,17 @@ export function ParticipantsTab({
                     {p.role}
                   </span>
                 </div>
+
+                {isTandem && (
+                  <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-200">
+                    <Users className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                    <span className="truncate">
+                      <strong>{p.name}</strong> boncengan dengan{" "}
+                      <strong>{p.tandem_name}</strong>
+                      {p.tandem_motor ? ` • Motor ${p.tandem_motor}` : ""}
+                    </span>
+                  </div>
+                )}
 
                 {p.is_sos && (
                   <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-200">
@@ -324,35 +449,198 @@ export function ParticipantsTab({
                     </span>
                   </div>
 
-                  {isCreator && (
-                    <div className="flex items-center gap-2">
-                      <label
-                        htmlFor={`role-${p.id}`}
-                        className="text-[11px] font-medium text-zinc-400"
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canEditTandem && (
+                      <button
+                        type="button"
+                        onClick={() => openTandemModal(p)}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                          isTandem
+                            ? "border-sky-500/50 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25"
+                            : "border-zinc-700 bg-obsidian-950 text-zinc-200 hover:border-orange-500/50 hover:text-orange-300"
+                        }`}
                       >
-                        Peran:
-                      </label>
-                      <select
-                        id={`role-${p.id}`}
-                        disabled={updatingId === p.id}
-                        value={p.role}
-                        onChange={(e) =>
-                          handleRoleChange(p.id, e.target.value as TourRole)
-                        }
-                        className="rounded-lg border border-zinc-700 bg-obsidian-950 px-2.5 py-1 text-xs font-semibold text-zinc-100 focus:border-orange-500 focus:outline-none disabled:opacity-50"
-                      >
-                        {TOUR_ROLES.map((roleOption) => (
-                          <option key={roleOption} value={roleOption}>
-                            {roleOption}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                        <Bike className="h-3.5 w-3.5" />
+                        Boncengan
+                      </button>
+                    )}
+
+                    {isCreator && (
+                      <div className="flex items-center gap-1.5">
+                        <label
+                          htmlFor={`role-${p.id}`}
+                          className="text-[11px] font-medium text-zinc-400"
+                        >
+                          Peran:
+                        </label>
+                        <select
+                          id={`role-${p.id}`}
+                          disabled={updatingId === p.id}
+                          value={p.role}
+                          onChange={(e) =>
+                            handleRoleChange(p.id, e.target.value as TourRole)
+                          }
+                          className="rounded-lg border border-zinc-700 bg-obsidian-950 px-2.5 py-1 text-xs font-semibold text-zinc-100 focus:border-orange-500 focus:outline-none disabled:opacity-50"
+                        >
+                          {TOUR_ROLES.map((roleOption) => (
+                            <option key={roleOption} value={roleOption}>
+                              {roleOption}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Modal Atur Boncengan */}
+      {tandemTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[105] flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+          onClick={() => setTandemTarget(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-t-3xl border border-zinc-800 bg-obsidian-900 p-5 shadow-2xl sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+              <div className="flex items-center gap-2">
+                <Users className="h-5 w-5 text-sky-400" />
+                <div>
+                  <h3 className="text-base font-extrabold text-white">
+                    Atur Boncengan — {tandemTarget.name}
+                  </h3>
+                  <p className="text-xs text-zinc-400">
+                    Pilih berkendara sendiri atau berpasangan di satu motor
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTandemTarget(null)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveTandem} className="mt-4 space-y-3.5">
+              <div className="grid grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTandemMode("solo")}
+                  className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-bold transition ${
+                    tandemMode === "solo"
+                      ? "border-orange-500 bg-orange-500/15 text-orange-200"
+                      : "border-zinc-700 bg-obsidian-950 text-zinc-300"
+                  }`}
+                >
+                  Sendiri (Solo Rider)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTandemMode("member")}
+                  className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-bold transition ${
+                    tandemMode === "member"
+                      ? "border-sky-500 bg-sky-500/15 text-sky-200"
+                      : "border-zinc-700 bg-obsidian-950 text-zinc-300"
+                  }`}
+                >
+                  Boncengan dengan Member Terdaftar (Gabung Lingkaran Live Radar)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTandemMode("custom")}
+                  className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-bold transition ${
+                    tandemMode === "custom"
+                      ? "border-emerald-500 bg-emerald-500/15 text-emerald-200"
+                      : "border-zinc-700 bg-obsidian-950 text-zinc-300"
+                  }`}
+                >
+                  Ketik Sendiri (Jika Pasangan Tidak Terdaftar di Akun)
+                </button>
+              </div>
+
+              {tandemMode === "member" && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                    Pilih Pasangan Boncengan (Member Terdaftar)
+                  </label>
+                  <select
+                    required
+                    value={tandemPartnerId}
+                    onChange={(e) => setTandemPartnerId(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2.5 text-sm text-white focus:border-sky-500 focus:outline-none"
+                  >
+                    <option value="">-- Pilih Member --</option>
+                    {selectableMembers.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.motor_type}
+                        {m.plate_number ? ` • ${m.plate_number}` : ""})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {tandemMode === "custom" && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                    Nama Pasangan Boncengan
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={tandemCustomName}
+                    onChange={(e) => setTandemCustomName(e.target.value)}
+                    placeholder="Contoh: Budi / Istri / Teman"
+                    className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              {tandemMode !== "solo" && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-300">
+                    Keterangan Motor &amp; Plat Nomor
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={tandemMotor}
+                    onChange={(e) => setTandemMotor(e.target.value)}
+                    placeholder="Contoh: NMAX Biru Plat BK 1234 AIW"
+                    className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setTandemTarget(null)}
+                  className="rounded-xl border border-zinc-700 bg-obsidian-800 px-4 py-2 text-xs font-semibold text-zinc-300"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingTandem}
+                  className="rounded-xl bg-gradient-to-r from-orange-500 to-red-600 px-5 py-2 text-xs font-extrabold text-white shadow-glow disabled:opacity-50"
+                >
+                  {savingTandem ? "Menyimpan..." : "Simpan Boncengan"}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

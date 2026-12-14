@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, UserPlus } from "lucide-react";
+import { Eye, EyeOff, UserPlus, Users } from "lucide-react";
 import { useApp } from "@/components/ToastProvider";
 import { clearAllCache } from "@/lib/cache";
 
@@ -16,9 +16,25 @@ export default function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [motorType, setMotorType] = useState("");
+  const [plateNumber, setPlateNumber] = useState("");
   const [phone, setPhone] = useState("");
+  const [tandemMode, setTandemMode] = useState<"solo" | "member" | "custom">("solo");
+  const [tandemUserId, setTandemUserId] = useState("");
+  const [tandemName, setTandemName] = useState("");
+  const [members, setMembers] = useState<
+    Array<{ id: number; name: string; motor_type: string; plate_number?: string | null }>
+  >([]);
   const [showPass, setShowPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/members/directory", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.members)) setMembers(d.members);
+      })
+      .catch(() => undefined);
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -35,7 +51,12 @@ export default function RegisterPage() {
           email: email.trim(),
           password,
           motor_type: motorType.trim(),
+          plate_number: plateNumber.trim().toUpperCase(),
           phone: phone.trim(),
+          default_tandem_mode: tandemMode,
+          default_tandem_user_id:
+            tandemMode === "member" && tandemUserId ? Number(tandemUserId) : null,
+          default_tandem_name: tandemMode === "custom" ? tandemName.trim() : null,
         }),
       });
       const data = await res.json();
@@ -149,6 +170,73 @@ export default function RegisterPage() {
                 className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-zinc-300">
+              Plat Nomor Motor (Opsional)
+            </label>
+            <input
+              type="text"
+              value={plateNumber}
+              onChange={(e) => setPlateNumber(e.target.value.toUpperCase())}
+              placeholder="Contoh: BK 1234 AIW"
+              className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3.5 py-2.5 text-sm uppercase text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="rounded-2xl border border-zinc-800 bg-obsidian-950/70 p-3.5 space-y-2.5">
+            <label className="flex items-center gap-1.5 text-xs font-bold text-zinc-200">
+              <Users className="h-3.5 w-3.5 text-sky-400" />
+              Boncengan / Pasangan (Opsional)
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {[
+                { key: "solo", label: "Sendiri" },
+                { key: "member", label: "Pilih Member" },
+                { key: "custom", label: "Ketik Nama" },
+              ].map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() =>
+                    setTandemMode(opt.key as "solo" | "member" | "custom")
+                  }
+                  className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold transition ${
+                    tandemMode === opt.key
+                      ? "border-sky-500 bg-sky-500/20 text-sky-200"
+                      : "border-zinc-700 bg-obsidian-900 text-zinc-400"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {tandemMode === "member" && (
+              <select
+                value={tandemUserId}
+                onChange={(e) => setTandemUserId(e.target.value)}
+                className="w-full rounded-xl border border-zinc-700 bg-obsidian-900 px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
+              >
+                <option value="">-- Pilih Member Terdaftar --</option>
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.motor_type})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {tandemMode === "custom" && (
+              <input
+                type="text"
+                value={tandemName}
+                onChange={(e) => setTandemName(e.target.value)}
+                placeholder="Nama pasangan (jika belum punya akun)"
+                className="w-full rounded-xl border border-zinc-700 bg-obsidian-900 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-sky-500 focus:outline-none"
+              />
+            )}
           </div>
 
           <div>

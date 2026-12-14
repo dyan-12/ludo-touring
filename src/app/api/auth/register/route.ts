@@ -9,6 +9,7 @@ import {
   cleanUsername,
   isValidEmail,
   isValidUsername,
+  parsePositiveInt,
 } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +22,21 @@ export async function POST(req: Request) {
     const email = cleanText(body?.email, 180).toLowerCase();
     const password = typeof body?.password === "string" ? body.password : "";
     const motorType = cleanText(body?.motor_type, 80);
+    const plateNumber = cleanText(body?.plate_number, 32).toUpperCase() || null;
     const phone = cleanPhone(body?.phone);
+    const rawTandemMode = String(body?.default_tandem_mode ?? "solo");
+    const defaultTandemMode =
+      rawTandemMode === "member" || rawTandemMode === "custom"
+        ? rawTandemMode
+        : "solo";
+    const defaultTandemUserId =
+      defaultTandemMode === "member"
+        ? parsePositiveInt(body?.default_tandem_user_id)
+        : null;
+    const defaultTandemName =
+      defaultTandemMode === "custom"
+        ? cleanText(body?.default_tandem_name, 80) || null
+        : null;
 
     if (!name || name.length < 2) {
       return NextResponse.json(
@@ -87,8 +102,17 @@ export async function POST(req: Request) {
         email,
         password_hash: passwordHash,
         motor_type: motorType,
+        plate_number: plateNumber,
         phone,
         role: "member",
+        default_tandem_mode:
+          defaultTandemMode === "member" && !defaultTandemUserId
+            ? "solo"
+            : defaultTandemMode === "custom" && !defaultTandemName
+            ? "solo"
+            : defaultTandemMode,
+        default_tandem_user_id: defaultTandemUserId,
+        default_tandem_name: defaultTandemName,
         tracking_token: generateTrackingToken(),
       })
       .returning({
@@ -97,8 +121,12 @@ export async function POST(req: Request) {
         username: users.username,
         email: users.email,
         motor_type: users.motor_type,
+        plate_number: users.plate_number,
         phone: users.phone,
         role: users.role,
+        default_tandem_mode: users.default_tandem_mode,
+        default_tandem_user_id: users.default_tandem_user_id,
+        default_tandem_name: users.default_tandem_name,
         tracking_token: users.tracking_token,
         created_at: users.created_at,
       });

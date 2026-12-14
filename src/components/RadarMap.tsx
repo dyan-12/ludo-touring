@@ -33,6 +33,22 @@ interface RadarMapProps {
   onRouteInfo?: (info: RouteMetrics | null) => void;
 }
 
+interface RenderNode {
+  key: string;
+  primary: ParticipantItem;
+  partner: ParticipantItem | null;
+  customPartnerName: string | null;
+  lat: number;
+  lng: number;
+  isOnline: boolean;
+  isSos: boolean;
+  sosMessage: string | null;
+  isRoadCaptain: boolean;
+  isMe: boolean;
+  updatedAt: string;
+  motorLabel: string;
+}
+
 const DEFAULT_CENTER: [number, number] = [-6.9175, 107.6191];
 const PRIMARY_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const FALLBACK_TILE_URL =
@@ -54,29 +70,68 @@ function getInitials(name: string | null | undefined): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
-function buildRiderIcon(participant: ParticipantItem): L.DivIcon {
-  const isRoadCaptain = participant.role === "Road Captain";
-  const isOnline = Boolean(participant.is_online);
+function buildAvatarSpan(
+  name: string,
+  avatarUrl: string | null | undefined,
+  sizePx: number
+): string {
+  const initials = escapeHtml(getInitials(name));
+  if (avatarUrl) {
+    return `<img src="${escapeHtml(
+      avatarUrl
+    )}" alt="${initials}" style="width:${sizePx}px;height:${sizePx}px;object-fit:cover;border-radius:9999px;display:block;flex-shrink:0;" />`;
+  }
+  return `<span style="width:${sizePx}px;height:${sizePx}px;border-radius:9999px;background:#18181B;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;color:#FAFAFA;flex-shrink:0;">${initials}</span>`;
+}
 
+function buildNodeIcon(node: RenderNode): L.DivIcon {
+  const { primary, partner, customPartnerName, isOnline, isSos, isRoadCaptain, motorLabel } =
+    node;
   const statusRingColor = isOnline ? "#22C55E" : "#EF4444";
   const outerBlueRing = isRoadCaptain
     ? "border:3px solid #3B82F6;box-shadow:0 0 14px rgba(59,130,246,0.75);"
     : "";
 
-  const initials = escapeHtml(getInitials(participant.name));
-  const innerAvatar = participant.avatar_url
-    ? `<img src="${escapeHtml(
-        participant.avatar_url
-      )}" alt="${initials}" style="width:100%;height:100%;object-fit:cover;border-radius:9999px;display:block;" />`
-    : `<span style="font-size:11px;font-weight:800;color:#FAFAFA;letter-spacing:0.03em;">${initials}</span>`;
-
-  const sosOverlay = participant.is_sos
+  const sosOverlay = isSos
     ? `<span class="ludo-sos-ring" style="position:absolute;inset:-4px;border-radius:9999px;background:rgba(239,68,68,0.4);border:2px solid #EF4444;pointer-events:none;"></span>
-       <span style="position:absolute;bottom:-7px;left:50%;transform:translateX(-50%);z-index:4;background:#DC2626;color:#FFF;font-size:8px;font-weight:900;padding:1px 5px;border-radius:9999px;border:1px solid #FFF;line-height:1.1;">SOS</span>`
+       <span style="position:absolute;top:-8px;left:50%;transform:translateX(-50%);z-index:5;background:#DC2626;color:#FFF;font-size:8px;font-weight:900;padding:1px 5px;border-radius:9999px;border:1px solid #FFF;line-height:1.1;">SOS</span>`
     : "";
+
+  if (partner || customPartnerName) {
+    const partnerDisplayName = partner ? partner.name : customPartnerName!;
+    const avatarA = buildAvatarSpan(primary.name, primary.avatar_url, 30);
+    const avatarB = partner
+      ? buildAvatarSpan(partner.name, partner.avatar_url, 30)
+      : buildAvatarSpan(partnerDisplayName, null, 30);
+
+    const captionText = `${primary.name} boncengan dengan ${partnerDisplayName}${
+      motorLabel ? `, Motor ${motorLabel}` : ""
+    }`;
+
+    return L.divIcon({
+      className: "ludo-tandem-marker",
+      iconSize: [74, 46],
+      iconAnchor: [37, 23],
+      html: `
+        <div style="position:relative;display:flex;flex-direction:column;align-items:center;">
+          <div style="position:relative;display:inline-flex;align-items:center;justify-content:center;border-radius:9999px;padding:2px;background:#09090B;${outerBlueRing}">
+            ${sosOverlay}
+            <div style="display:flex;align-items:center;gap:2px;border-radius:9999px;border:3px solid ${statusRingColor};background:#18181B;padding:2px;box-shadow:0 4px 12px rgba(0,0,0,0.65);">
+              ${avatarA}
+              <span style="margin-left:-8px;border-radius:9999px;border:1.5px solid #09090B;display:inline-flex;">${avatarB}</span>
+            </div>
+          </div>
+          <div style="margin-top:3px;max-width:210px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:rgba(9,9,11,0.92);border:1px solid ${statusRingColor};color:#FAFAFA;font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:8px;box-shadow:0 3px 8px rgba(0,0,0,0.6);">
+            ${escapeHtml(captionText)}
+          </div>
+        </div>
+      `,
+    });
+  }
 
   const size = isRoadCaptain ? 48 : 42;
   const anchor = size / 2;
+  const innerAvatar = buildAvatarSpan(primary.name, primary.avatar_url, size - 14);
 
   return L.divIcon({
     className: "ludo-custom-marker",
@@ -140,10 +195,17 @@ function LeafletMapCanvas({
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const destMarkerRef = useRef<L.Marker | null>(null);
   const riderMarkersRef = useRef<
-    Map<number, { marker: L.Marker; iconSig: string }>
+    Map<string, { marker: L.Marker; iconSig: string }>
   >(new Map());
   const hasFittedRef = useRef<boolean>(false);
-  const lastRouteKeyRef = useRef<string>("");
+
+  // State pengaman agar rute jalan biru TIDAK PERNAH hilang sebelum sampai tujuan
+  const drawnRouteKeyRef = useRef<string>("");
+  const fetchingRouteKeyRef = useRef<string>("");
+  const routeCacheRef = useRef<
+    Map<string, { coords: [number, number][]; distanceKm: number; durationMin: number }>
+  >(new Map());
+  const lastValidOriginRef = useRef<{ lat: number; lng: number } | null>(null);
 
   const pickModeRef = useRef<boolean>(false);
   const onPickRef = useRef<((lat: number, lng: number) => void) | undefined>(
@@ -157,32 +219,111 @@ function LeafletMapCanvas({
   onPickRef.current = onPickDestination;
   onRouteInfoRef.current = onRouteInfo;
 
-  const locatedParticipants = useMemo(
-    () => participants.filter((p) => p.lat !== null && p.lng !== null),
-    [participants]
-  );
+  // Gabungkan pasangan boncengan member terdaftar menjadi 1 node gabungan di peta
+  const renderNodes: RenderNode[] = useMemo(() => {
+    const byUserId = new Map<number, ParticipantItem>();
+    for (const p of participants) {
+      byUserId.set(p.user_id, p);
+    }
+
+    const consumedUserIds = new Set<number>();
+    const nodes: RenderNode[] = [];
+
+    for (const p of participants) {
+      if (consumedUserIds.has(p.user_id)) continue;
+
+      if (p.tandem_mode === "member" && p.tandem_user_id) {
+        const partner = byUserId.get(p.tandem_user_id) ?? null;
+        if (partner && partner.user_id !== p.user_id) {
+          consumedUserIds.add(p.user_id);
+          consumedUserIds.add(partner.user_id);
+
+          const lat = p.lat ?? partner.lat;
+          const lng = p.lng ?? partner.lng;
+          if (lat === null || lng === null) continue;
+
+          const minId = Math.min(p.user_id, partner.user_id);
+          const maxId = Math.max(p.user_id, partner.user_id);
+          const motorLabel =
+            p.tandem_motor ||
+            partner.tandem_motor ||
+            (p.plate_number
+              ? `${p.motor_type} Plat ${p.plate_number}`
+              : p.motor_type);
+
+          nodes.push({
+            key: `tandem-${minId}-${maxId}`,
+            primary: p,
+            partner,
+            customPartnerName: null,
+            lat,
+            lng,
+            isOnline: Boolean(p.is_online || partner.is_online),
+            isSos: Boolean(p.is_sos || partner.is_sos),
+            sosMessage: p.is_sos ? p.sos_message : partner.sos_message,
+            isRoadCaptain:
+              p.role === "Road Captain" || partner.role === "Road Captain",
+            isMe:
+              currentUserId === p.user_id || currentUserId === partner.user_id,
+            updatedAt: p.is_online ? p.updated_at : partner.updated_at,
+            motorLabel,
+          });
+          continue;
+        }
+      }
+
+      if (p.lat === null || p.lng === null) continue;
+      consumedUserIds.add(p.user_id);
+      const motorLabel =
+        p.tandem_motor ||
+        (p.plate_number ? `${p.motor_type} Plat ${p.plate_number}` : p.motor_type);
+
+      nodes.push({
+        key: `user-${p.user_id}`,
+        primary: p,
+        partner: null,
+        customPartnerName:
+          p.tandem_mode === "member" || p.tandem_mode === "custom"
+            ? p.tandem_name ?? null
+            : null,
+        lat: p.lat,
+        lng: p.lng,
+        isOnline: Boolean(p.is_online),
+        isSos: Boolean(p.is_sos),
+        sosMessage: p.sos_message,
+        isRoadCaptain: p.role === "Road Captain",
+        isMe: currentUserId === p.user_id,
+        updatedAt: p.updated_at,
+        motorLabel,
+      });
+    }
+
+    return nodes;
+  }, [participants, currentUserId]);
 
   const hasDestinationCoords = Boolean(
     destination && destination.lat !== null && destination.lng !== null
   );
 
-  const originCoords = useMemo(() => {
-    const me = locatedParticipants.find((p) => p.user_id === currentUserId);
-    if (me && me.lat !== null && me.lng !== null) {
-      return { lat: me.lat, lng: me.lng };
-    }
-    const rc = locatedParticipants.find((p) => p.role === "Road Captain");
-    if (rc && rc.lat !== null && rc.lng !== null) {
-      return { lat: rc.lat, lng: rc.lng };
-    }
-    const first = locatedParticipants[0];
-    if (first && first.lat !== null && first.lng !== null) {
-      return { lat: first.lat, lng: first.lng };
-    }
+  const rawOrigin = useMemo(() => {
+    const meNode = renderNodes.find((n) => n.isMe);
+    if (meNode) return { lat: meNode.lat, lng: meNode.lng };
+    const rcNode = renderNodes.find((n) => n.isRoadCaptain);
+    if (rcNode) return { lat: rcNode.lat, lng: rcNode.lng };
+    const first = renderNodes[0];
+    if (first) return { lat: first.lat, lng: first.lng };
     return null;
-  }, [locatedParticipants, currentUserId]);
+  }, [renderNodes]);
 
-  // Inisialisasi peta sekali saja — tile peta tetap stabil di layar tanpa di-redraw setiap 2 detik
+  if (rawOrigin) {
+    lastValidOriginRef.current = rawOrigin;
+  }
+  const effectiveOrigin = rawOrigin ?? lastValidOriginRef.current;
+  const originLat = effectiveOrigin?.lat ?? null;
+  const originLng = effectiveOrigin?.lng ?? null;
+  const destLat = destination?.lat ?? null;
+  const destLng = destination?.lng ?? null;
+
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -249,22 +390,22 @@ function LeafletMapCanvas({
     };
   }, []);
 
-  // Update posisi marker member setiap 2 detik secara mulus (setLatLng) tanpa menyentuh/menghapus tile peta
+  // Update marker member/boncengan setiap 2 detik secara mulus tanpa mereset tile peta
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
     const bounds: [number, number][] = [];
 
-    if (hasDestinationCoords && destination?.lat != null && destination?.lng != null) {
-      const destCoords: [number, number] = [destination.lat, destination.lng];
+    if (hasDestinationCoords && destLat !== null && destLng !== null) {
+      const destCoords: [number, number] = [destLat, destLng];
       bounds.push(destCoords);
       const destPopup = `<div style="min-width:180px;font-family:system-ui,sans-serif;">
         <div style="font-size:11px;font-weight:800;color:#FB923C;text-transform:uppercase;">Titik Tujuan Touring</div>
         <div style="font-size:13px;font-weight:700;color:#FAFAFA;margin-top:2px;">${escapeHtml(
-          destination.name
+          destination?.name
         )}</div>
-        <a href="https://www.google.com/maps/dir/?api=1&destination=${destination.lat},${destination.lng}&travelmode=driving" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px;font-size:11px;color:#60A5FA;font-weight:700;text-decoration:none;">Buka Rute Google Maps &rarr;</a>
+        <a href="https://www.google.com/maps/dir/?api=1&destination=${destLat},${destLng}&travelmode=driving" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px;font-size:11px;color:#60A5FA;font-weight:700;text-decoration:none;">Buka Rute Google Maps &rarr;</a>
       </div>`;
 
       if (!destMarkerRef.current) {
@@ -283,24 +424,21 @@ function LeafletMapCanvas({
       destMarkerRef.current = null;
     }
 
-    const activeUserIds = new Set<number>();
+    const activeKeys = new Set<string>();
 
-    for (const p of locatedParticipants) {
-      if (p.lat === null || p.lng === null) continue;
-      activeUserIds.add(p.user_id);
-
-      const coords: [number, number] = [p.lat, p.lng];
+    for (const node of renderNodes) {
+      activeKeys.add(node.key);
+      const coords: [number, number] = [node.lat, node.lng];
       bounds.push(coords);
 
-      const isMe = currentUserId === p.user_id;
       const hasArrived =
         hasDestinationCoords &&
-        destination?.lat != null &&
-        destination?.lng != null &&
-        calculateDistanceMeters(p.lat, p.lng, destination.lat, destination.lng) <=
+        destLat !== null &&
+        destLng !== null &&
+        calculateDistanceMeters(node.lat, node.lng, destLat, destLng) <=
           ARRIVAL_RADIUS_METERS;
 
-      const statusText = p.is_online
+      const statusText = node.isOnline
         ? `<span style="color:#4ADE80;font-weight:700;">● Online</span>`
         : `<span style="color:#F87171;font-weight:700;">● Offline</span>`;
 
@@ -308,70 +446,87 @@ function LeafletMapCanvas({
         ? `<span style="margin-left:6px;padding:1px 6px;border-radius:6px;background:rgba(16,185,129,0.2);border:1px solid rgba(16,185,129,0.5);color:#6EE7B7;font-weight:700;font-size:10px;">✓ Sudah Sampai</span>`
         : "";
 
-      const sosBadge = p.is_sos
+      const sosBadge = node.isSos
         ? `<div style="margin-top:6px;padding:4px 8px;border-radius:6px;background:rgba(239,68,68,0.2);border:1px solid rgba(239,68,68,0.6);color:#FCA5A5;font-weight:700;font-size:11px;">DARURAT: ${escapeHtml(
-            p.sos_message || "Butuh Bantuan"
+            node.sosMessage || "Butuh Bantuan"
           )}</div>`
         : "";
 
+      const titleHtml = node.partner
+        ? `${escapeHtml(node.primary.name)} &amp; ${escapeHtml(node.partner.name)}`
+        : `${escapeHtml(node.primary.name)}${node.isMe ? " (Anda)" : ""}`;
+
+      const tandemBanner =
+        node.partner || node.customPartnerName
+          ? `<div style="margin-top:4px;padding:4px 7px;border-radius:6px;background:rgba(56,189,248,0.14);border:1px solid rgba(56,189,248,0.35);color:#BAE6FD;font-size:11px;font-weight:600;">
+              ${escapeHtml(node.primary.name)} boncengan dengan ${escapeHtml(
+              node.partner ? node.partner.name : node.customPartnerName
+            )}
+            </div>`
+          : "";
+
       const popupHtml = `
-        <div style="min-width:195px;font-family:system-ui,sans-serif;">
+        <div style="min-width:205px;font-family:system-ui,sans-serif;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <strong style="font-size:13px;color:#FAFAFA;">${escapeHtml(p.name)}${
-        isMe ? " (Anda)" : ""
-      }</strong>
+            <strong style="font-size:13px;color:#FAFAFA;">${titleHtml}</strong>
             <span style="font-size:10px;padding:2px 6px;border-radius:6px;background:#272732;color:${
-              p.role === "Road Captain" ? "#60A5FA" : "#FDBA74"
-            };font-weight:700;">${escapeHtml(p.role)}</span>
+              node.isRoadCaptain ? "#60A5FA" : "#FDBA74"
+            };font-weight:700;">${escapeHtml(
+        node.isRoadCaptain ? "Road Captain" : node.primary.role
+      )}</span>
           </div>
-          <div style="font-size:11px;color:#A1A1AA;margin-top:3px;">${escapeHtml(
-            p.motor_type
+          ${tandemBanner}
+          <div style="font-size:11px;color:#A1A1AA;margin-top:4px;">Motor ${escapeHtml(
+            node.motorLabel
           )} • ${statusText}${arrivedBadge}</div>
           <div style="font-size:11px;color:#71717A;margin-top:2px;">Update: ${escapeHtml(
-            formatRelativeTime(p.updated_at)
+            formatRelativeTime(node.updatedAt)
           )}</div>
           ${sosBadge}
-          <a href="https://www.google.com/maps?q=${p.lat},${
-        p.lng
+          <a href="https://www.google.com/maps?q=${node.lat},${
+        node.lng
       }" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px;font-size:11px;color:#FB923C;font-weight:600;text-decoration:none;">Buka di Google Maps &rarr;</a>
         </div>
       `;
 
-      const iconSig = `${p.role}|${Boolean(p.is_online)}|${Boolean(p.is_sos)}|${
-        p.avatar_url ?? ""
-      }|${p.name}`;
-      const zOffset = p.is_sos
+      const partnerPart = node.partner
+        ? `|${node.partner.name}|${node.partner.avatar_url ?? ""}`
+        : `|${node.customPartnerName ?? ""}`;
+      const iconSig = `${node.isRoadCaptain}|${node.isOnline}|${node.isSos}|${
+        node.primary.avatar_url ?? ""
+      }|${node.primary.name}${partnerPart}|${node.motorLabel}`;
+      const zOffset = node.isSos
         ? 1000
-        : p.role === "Road Captain"
+        : node.isRoadCaptain
         ? 700
-        : isMe
+        : node.isMe
         ? 500
         : 100;
 
-      const existing = riderMarkersRef.current.get(p.user_id);
+      const existing = riderMarkersRef.current.get(node.key);
       if (!existing) {
         const marker = L.marker(coords, {
-          icon: buildRiderIcon(p),
+          icon: buildNodeIcon(node),
           zIndexOffset: zOffset,
         })
           .bindPopup(popupHtml, { className: "ludo-dark-popup" })
           .addTo(map);
-        riderMarkersRef.current.set(p.user_id, { marker, iconSig });
+        riderMarkersRef.current.set(node.key, { marker, iconSig });
       } else {
         existing.marker.setLatLng(coords);
         existing.marker.setZIndexOffset(zOffset);
         if (existing.iconSig !== iconSig) {
-          existing.marker.setIcon(buildRiderIcon(p));
+          existing.marker.setIcon(buildNodeIcon(node));
           existing.iconSig = iconSig;
         }
         existing.marker.setPopupContent(popupHtml);
       }
     }
 
-    for (const [uid, entry] of Array.from(riderMarkersRef.current.entries())) {
-      if (!activeUserIds.has(uid)) {
+    for (const [key, entry] of Array.from(riderMarkersRef.current.entries())) {
+      if (!activeKeys.has(key)) {
         entry.marker.remove();
-        riderMarkersRef.current.delete(uid);
+        riderMarkersRef.current.delete(key);
       }
     }
 
@@ -383,38 +538,81 @@ function LeafletMapCanvas({
       }
       hasFittedRef.current = true;
     }
-  }, [locatedParticipants, currentUserId, hasDestinationCoords, destination]);
+  }, [renderNodes, hasDestinationCoords, destLat, destLng, destination?.name]);
 
-  // Fetch & render rute jalan terbaik (OSRM) dari posisi rider ke titik tujuan
+  // Rute jalan terbaik (OSRM) yang selalu dipertahankan dan tidak pernah hilang sebelum sampai tujuan
   useEffect(() => {
     const routeLayer = routeLayerRef.current;
     if (!routeLayer) return;
 
     if (
-      !originCoords ||
+      originLat === null ||
+      originLng === null ||
       !hasDestinationCoords ||
-      destination?.lat == null ||
-      destination?.lng == null
+      destLat === null ||
+      destLng === null
     ) {
       routeLayer.clearLayers();
-      lastRouteKeyRef.current = "";
+      drawnRouteKeyRef.current = "";
+      fetchingRouteKeyRef.current = "";
       onRouteInfoRef.current?.(null);
       return;
     }
 
-    const oLat = Number(originCoords.lat.toFixed(4));
-    const oLng = Number(originCoords.lng.toFixed(4));
-    const dLat = Number(destination.lat.toFixed(6));
-    const dLng = Number(destination.lng.toFixed(6));
+    const drawPolylineCoords = (
+      coords: [number, number][],
+      distanceKm: number,
+      durationMin: number,
+      dashed = false
+    ) => {
+      const layer = routeLayerRef.current;
+      if (!layer) return;
+      layer.clearLayers();
+      if (dashed) {
+        L.polyline(coords, {
+          color: "#FB923C",
+          weight: 3.5,
+          dashArray: "8, 8",
+          opacity: 0.85,
+        }).addTo(layer);
+      } else {
+        L.polyline(coords, {
+          color: "#1D4ED8",
+          weight: 8,
+          opacity: 0.45,
+        }).addTo(layer);
+        L.polyline(coords, {
+          color: "#38BDF8",
+          weight: 4.5,
+          opacity: 0.95,
+        }).addTo(layer);
+      }
+      onRouteInfoRef.current?.({ distanceKm, durationMin });
+    };
+
+    const oLat = Number(originLat.toFixed(3));
+    const oLng = Number(originLng.toFixed(3));
+    const dLat = Number(destLat.toFixed(6));
+    const dLng = Number(destLng.toFixed(6));
     const key = `${oLat},${oLng}->${dLat},${dLng}`;
 
-    if (lastRouteKeyRef.current === key) return;
-    lastRouteKeyRef.current = key;
+    // Jika rute untuk area ini sudah tergambar atau sedang diambil, pertahankan tanpa cancel
+    if (drawnRouteKeyRef.current === key || fetchingRouteKeyRef.current === key) {
+      return;
+    }
 
-    let cancelled = false;
-    const drawBestRoute = async () => {
+    const cached = routeCacheRef.current.get(key);
+    if (cached) {
+      drawnRouteKeyRef.current = key;
+      drawPolylineCoords(cached.coords, cached.distanceKm, cached.durationMin, false);
+      return;
+    }
+
+    fetchingRouteKeyRef.current = key;
+
+    const loadBestRoute = async () => {
       try {
-        const url = `https://router.project-osrm.org/route/v1/driving/${originCoords.lng},${originCoords.lat};${destination.lng},${destination.lat}?overview=full&geometries=geojson`;
+        const url = `https://router.project-osrm.org/route/v1/driving/${originLng},${originLat};${destLng},${destLat}?overview=full&geometries=geojson`;
         const res = await fetch(url);
         if (!res.ok) throw new Error("OSRM failed");
         const json = await res.json();
@@ -425,70 +623,53 @@ function LeafletMapCanvas({
             pt[0],
           ]);
 
-        if (cancelled) return;
-        routeLayer.clearLayers();
-
         if (coords && coords.length > 1) {
-          L.polyline(coords, {
-            color: "#1D4ED8",
-            weight: 8,
-            opacity: 0.45,
-          }).addTo(routeLayer);
-          L.polyline(coords, {
-            color: "#38BDF8",
-            weight: 4.5,
-            opacity: 0.95,
-          }).addTo(routeLayer);
-
-          onRouteInfoRef.current?.({
-            distanceKm: Number((Number(route.distance ?? 0) / 1000).toFixed(1)),
-            durationMin: Math.max(1, Math.round(Number(route.duration ?? 0) / 60)),
-          });
+          const distanceKm = Number((Number(route.distance ?? 0) / 1000).toFixed(1));
+          const durationMin = Math.max(
+            1,
+            Math.round(Number(route.duration ?? 0) / 60)
+          );
+          routeCacheRef.current.set(key, { coords, distanceKm, durationMin });
+          drawnRouteKeyRef.current = key;
+          drawPolylineCoords(coords, distanceKm, durationMin, false);
           return;
         }
-        throw new Error("No coordinates");
+        throw new Error("Empty OSRM geometry");
       } catch {
-        if (cancelled) return;
-        routeLayer.clearLayers();
-        L.polyline(
-          [
-            [originCoords.lat, originCoords.lng],
-            [destination.lat as number, destination.lng as number],
-          ],
-          {
-            color: "#FB923C",
-            weight: 3.5,
-            dashArray: "8, 8",
-            opacity: 0.85,
-          }
-        ).addTo(routeLayer);
-        const meters = calculateDistanceMeters(
-          originCoords.lat,
-          originCoords.lng,
-          destination.lat as number,
-          destination.lng as number
-        );
-        onRouteInfoRef.current?.({
-          distanceKm: Number((meters / 1000).toFixed(1)),
-          durationMin: Math.max(1, Math.round((meters / 1000 / 45) * 60)),
-        });
+        // Hanya gambar garis cadangan bila belum ada rute yang sedang tampil
+        if (!drawnRouteKeyRef.current) {
+          const meters = calculateDistanceMeters(
+            originLat,
+            originLng,
+            destLat,
+            destLng
+          );
+          drawPolylineCoords(
+            [
+              [originLat, originLng],
+              [destLat, destLng],
+            ],
+            Number((meters / 1000).toFixed(1)),
+            Math.max(1, Math.round((meters / 1000 / 45) * 60)),
+            true
+          );
+        }
+      } finally {
+        if (fetchingRouteKeyRef.current === key) {
+          fetchingRouteKeyRef.current = "";
+        }
       }
     };
 
-    void drawBestRoute();
-    return () => {
-      cancelled = true;
-    };
-  }, [originCoords, hasDestinationCoords, destination]);
+    void loadBestRoute();
+  }, [originLat, originLng, hasDestinationCoords, destLat, destLng]);
 
   const handleFitAll = () => {
     const map = mapRef.current;
     if (!map) return;
-    const bounds: [number, number][] = locatedParticipants
-      .filter((p) => p.lat !== null && p.lng !== null)
-      .map((p) => [p.lat as number, p.lng as number]);
-    if (destination?.lat != null && destination?.lng != null) {
-      bounds.push([destination.lat, destination.lng]);
+    const bounds: [number, number][] = renderNodes.map((n) => [n.lat, n.lng]);
+    if (destLat !== null && destLng !== null) {
+      bounds.push([destLat, destLng]);
     }
     if (bounds.length === 1) {
       map.setView(bounds[0], 15);
@@ -508,7 +689,7 @@ function LeafletMapCanvas({
               width: "100vw",
               height: "100dvh",
               zIndex: 99999,
-              backgroundColor: "#1b1d24",
+              backgroundColor: "#e5e7eb",
             }
           : undefined
       }
@@ -561,7 +742,7 @@ function LeafletMapCanvas({
           isFullScreen ? "top-4" : "top-3"
         }`}
       >
-        {(locatedParticipants.length > 0 || hasDestinationCoords) && (
+        {(renderNodes.length > 0 || hasDestinationCoords) && (
           <button
             type="button"
             onClick={handleFitAll}
@@ -584,7 +765,7 @@ function LeafletMapCanvas({
         )}
       </div>
 
-      {locatedParticipants.length === 0 && !hasDestinationCoords && (
+      {renderNodes.length === 0 && !hasDestinationCoords && (
         <div className="pointer-events-none absolute inset-0 z-[350] flex items-center justify-center bg-obsidian-950/60 p-4 text-center backdrop-blur-[1px]">
           <div className="max-w-xs rounded-2xl border border-zinc-800 bg-obsidian-900/95 p-4 shadow-xl">
             <p className="text-sm font-semibold text-zinc-200">

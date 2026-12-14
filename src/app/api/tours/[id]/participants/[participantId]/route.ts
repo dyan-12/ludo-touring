@@ -3,11 +3,13 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { tourParticipants, tours } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { isValidTourRole, parsePositiveInt } from "@/lib/validators";
+import { loadTourParticipantsDetailed } from "@/lib/tourAccess";
+import { cleanText, isValidTourRole, parsePositiveInt } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
 const APPROVAL_STATUSES = ["pending", "approved", "rejected"] as const;
+const TANDEM_MODES = ["solo", "member", "custom"] as const;
 
 export async function PATCH(
   req: Request,
@@ -26,9 +28,68 @@ export async function PATCH(
     }
 
     const body = await req.json();
+    const hasRoleOrApprovalPatch =
+      body?.role !== undefined || body?.approval_status !== undefined;
+    const hasTandemPatch = body?.tandem_mode !== undefined;
+
+    if (!hasRoleOrApprovalPatch && !hasTandemPatch) {
+      return NextResponse.json({ error: "Tidak ada perubahan yang dikirim." }, { status: 400 });
+    }
+
+    const db = getDb();
+    const [tour] = await db
+      .select({ id: tours.id, created_by: tours.created_by })
+      .from(tours)
+      .where(eq(tours.id, tourId))
+      .limit(1);
+
+    if (!tour) {
+      return NextResponse.json({ error: "Jadwal touring tidak ditemukan." }, { status: 404 });
+    }
+
+    const [targetParticipant] = await db
+      .select()
+      .from(tourParticipants)
+      .where(
+        and(
+          eq(tourParticipants.id, participantId),
+          eq(tourParticipants.tour_id, tourId)
+        )
+      )
+      .limit(1);
+
+    if (!targetParticipant) {
+      return NextResponse.json(
+        { error: "Peserta tidak ditemukan di touring ini." },
+        { status: 404 }
+      );
+    }
+
+    const isCreatorOrAdmin =
+      tour.created_by === currentUser.id || currentUser.role === "admin";
+    const isSelf = targetParticipant.user_id === currentUser.id;
+
+    if (hasRoleOrApprovalPatch && !isCreatorOrAdmin) {
+      return NextResponse.json(
+        { error: "Hanya Pembuat Acara atau Admin yang berhak memverifikasi / mengubah peran." },
+        { status: 403 }
+      );
+    }
+
+    if (hasTandemPatch && !isCreatorOrAdmin && !isSelf) {
+      return NextResponse.json(
+        { error: "Anda hanya dapat mengatur boncengan milik sendiri atau sebagai Admin." },
+        { status: 403 }
+      );
+    }
+
     const updateFields: {
       role?: string;
       approval_status?: string;
+      tandem_mode?: string;
+      tandem_user_id?: number | null;
+      tandem_name?: string | null;
+      tandem_motor?: string | null;
       updated_at: Date;
     } = {
       updated_at: new Date(),
@@ -54,25 +115,43 @@ export async function PATCH(
       updateFields.approval_status = body.approval_status;
     }
 
-    if (!updateFields.role && !updateFields.approval_status) {
-      return NextResponse.json({ error: "Tidak ada perubahan yang dikirim." }, { status: 400 });
-    }
+    if (hasTandemPatch) {
+      const mode = String(body.tandem_mode);
+      if (!(TANDEM_MODES as readonly string[]).includes(mode)) {
+        return NextResponse.json(
+          { error: "Mode boncengan tidak valid." },
+          { status: 400 }
+        );
+      }
+      updateFields.tandem_mode = mode;
 
-    const db = getDb();
-    const [tour] = await db
-      .select({ id: tours.id, created_by: tours.created_by })
-      .from(tours)
-      .where(eq(tours.id, tourId))
-      .limit(1);
-
-    if (!tour) {
-      return NextResponse.json({ error: "Jadwal touring tidak ditemukan." }, { status: 404 });
-    }
-    if (tour.created_by !== currentUser.id && currentUser.role !== "admin") {
-      return NextResponse.json(
-        { error: "Hanya Pembuat Acara atau Admin yang berhak memverifikasi / mengubah peran." },
-        { status: 403 }
-      );
+      if (mode === "solo") {
+        updateFields.tandem_user_id = null;
+        updateFields.tandem_name = null;
+        updateFields.tandem_motor = null;
+      } else if (mode === "member") {
+        const partnerId = parsePositiveInt(body?.tandem_user_id);
+        if (!partnerId || partnerId === targetParticipant.user_id) {
+          return NextResponse.json(
+            { error: "Pilih member pasangan boncengan yang valid." },
+            { status: 400 }
+          );
+        }
+        updateFields.tandem_user_id = partnerId;
+        updateFields.tandem_name = null;
+        updateFields.tandem_motor = cleanText(body?.tandem_motor, 120) || null;
+      } else {
+        const customName = cleanText(body?.tandem_name, 80);
+        if (!customName) {
+          return NextResponse.json(
+            { error: "Ketik nama pasangan boncengan terlebih dahulu." },
+            { status: 400 }
+          );
+        }
+        updateFields.tandem_user_id = null;
+        updateFields.tandem_name = customName;
+        updateFields.tandem_motor = cleanText(body?.tandem_motor, 120) || null;
+      }
     }
 
     const [updated] = await db
@@ -86,11 +165,8 @@ export async function PATCH(
       )
       .returning();
 
-    if (!updated) {
-      return NextResponse.json({ error: "Peserta tidak ditemukan di touring ini." }, { status: 404 });
-    }
-
-    return NextResponse.json({ participant: updated });
+    const { approved } = await loadTourParticipantsDetailed(tourId);
+    return NextResponse.json({ participant: updated, participants: approved });
   } catch (error) {
     console.error("PATCH participant error:", error);
     return NextResponse.json(
