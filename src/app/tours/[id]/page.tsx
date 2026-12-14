@@ -21,7 +21,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { ExpensesTab } from "@/components/ExpensesTab";
-import { LiveRadarTab } from "@/components/LiveRadarTab";
+import { LiveRadarTab, type TourTargetPatch } from "@/components/LiveRadarTab";
 import {
   ParticipantsTab,
   type ParticipantItem,
@@ -48,9 +48,12 @@ interface TourSummaryInfo {
   title: string;
   date: string;
   meeting_point: string;
+  meeting_lat?: number | null;
+  meeting_lng?: number | null;
   destination: string;
   dest_lat?: number | null;
   dest_lng?: number | null;
+  return_mode?: boolean;
   distance_km: number;
   status: string;
   created_by: number;
@@ -358,19 +361,35 @@ export default function TourDetailPage() {
     [tourId]
   );
 
-  const handleDestinationUpdated = useCallback(
-    (next: { destination: string; dest_lat: number; dest_lng: number }) => {
-      invalidateCacheByPrefix("tours:");
-      invalidateCacheByPrefix(`tour:${tourId}`);
+  const handleTourTargetUpdated = useCallback(
+    (next: TourTargetPatch) => {
+      if (next.status) {
+        invalidateCacheByPrefix("tours:");
+      }
       setDetail((prev) => {
         if (!prev) return prev;
         const updated = {
           ...prev,
           tour: {
             ...prev.tour,
-            destination: next.destination,
-            dest_lat: next.dest_lat,
-            dest_lng: next.dest_lng,
+            ...(next.status !== undefined ? { status: next.status } : {}),
+            ...(next.destination !== undefined
+              ? { destination: next.destination }
+              : {}),
+            ...(next.dest_lat !== undefined ? { dest_lat: next.dest_lat } : {}),
+            ...(next.dest_lng !== undefined ? { dest_lng: next.dest_lng } : {}),
+            ...(next.meeting_point !== undefined
+              ? { meeting_point: next.meeting_point }
+              : {}),
+            ...(next.meeting_lat !== undefined
+              ? { meeting_lat: next.meeting_lat }
+              : {}),
+            ...(next.meeting_lng !== undefined
+              ? { meeting_lng: next.meeting_lng }
+              : {}),
+            ...(next.return_mode !== undefined
+              ? { return_mode: next.return_mode }
+              : {}),
           },
         };
         setCached(`tour:${tourId}`, updated);
@@ -757,14 +776,19 @@ export default function TourDetailPage() {
           tourId={tour.id}
           tourTitle={tour.title}
           tourCode={tour.tour_code}
+          tourStatus={tour.status}
           destinationName={tour.destination}
           destLat={tour.dest_lat ?? null}
           destLng={tour.dest_lng ?? null}
+          meetingPointName={tour.meeting_point}
+          meetingLat={tour.meeting_lat ?? null}
+          meetingLng={tour.meeting_lng ?? null}
+          returnMode={Boolean(tour.return_mode)}
           isJoined={isJoined}
           currentUserId={user?.id ?? null}
           participants={participants}
           onParticipantsSynced={handleParticipantsSynced}
-          onDestinationUpdated={handleDestinationUpdated}
+          onTourTargetUpdated={handleTourTargetUpdated}
         />
       )}
 

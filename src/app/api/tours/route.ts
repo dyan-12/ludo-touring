@@ -82,6 +82,9 @@ export async function GET(req: Request) {
         destination: tours.destination,
         dest_lat: tours.dest_lat,
         dest_lng: tours.dest_lng,
+        meeting_lat: tours.meeting_lat,
+        meeting_lng: tours.meeting_lng,
+        return_mode: tours.return_mode,
         distance_km: tours.distance_km,
         status: tours.status,
         created_by: tours.created_by,
@@ -239,6 +242,18 @@ export async function POST(req: Request) {
       body?.dest_lng !== undefined && body?.dest_lng !== null && body?.dest_lng !== ""
         ? parseCoordinate(body.dest_lng, -180, 180)
         : null;
+    const meetingLat =
+      body?.meeting_lat !== undefined &&
+      body?.meeting_lat !== null &&
+      body?.meeting_lat !== ""
+        ? parseCoordinate(body.meeting_lat, -90, 90)
+        : null;
+    const meetingLng =
+      body?.meeting_lng !== undefined &&
+      body?.meeting_lng !== null &&
+      body?.meeting_lng !== ""
+        ? parseCoordinate(body.meeting_lng, -180, 180)
+        : null;
     const distanceKm = parsePositiveInt(body?.distance_km);
     const dateRaw = typeof body?.date === "string" ? body.date : "";
     const parsedDate = new Date(dateRaw);
@@ -290,6 +305,8 @@ export async function POST(req: Request) {
             destination,
             dest_lat: destLat,
             dest_lng: destLng,
+            meeting_lat: meetingLat,
+            meeting_lng: meetingLng,
             distance_km: distanceKm,
             status,
             created_by: currentUser.id,

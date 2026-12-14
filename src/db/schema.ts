@@ -40,6 +40,9 @@ export const tours = pgTable("tours", {
   destination: text("destination").notNull(),
   dest_lat: doublePrecision("dest_lat"),
   dest_lng: doublePrecision("dest_lng"),
+  meeting_lat: doublePrecision("meeting_lat"),
+  meeting_lng: doublePrecision("meeting_lng"),
+  return_mode: boolean("return_mode").notNull().default(false),
   distance_km: integer("distance_km").notNull(),
   status: text("status").notNull().default("upcoming"),
   created_by: integer("created_by")

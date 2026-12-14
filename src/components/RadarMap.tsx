@@ -17,6 +17,7 @@ export interface DestinationInfo {
   name: string;
   lat: number | null;
   lng: number | null;
+  isReturnMode?: boolean;
 }
 
 export interface RouteMetrics {
@@ -30,6 +31,7 @@ interface RadarMapProps {
   destination?: DestinationInfo | null;
   isRoadCaptain?: boolean;
   pickDestinationMode?: boolean;
+  pickModePrompt?: string;
   onPickDestination?: (lat: number, lng: number) => void;
   onRouteInfo?: (info: RouteMetrics | null) => void;
 }
@@ -86,7 +88,7 @@ function buildAvatarSpan(
 }
 
 function buildNodeIcon(node: RenderNode): L.DivIcon {
-  const { primary, partner, customPartnerName, isOnline, isSos, isRoadCaptain, motorLabel } =
+  const { primary, partner, customPartnerName, isOnline, isSos, isRoadCaptain } =
     node;
   const statusRingColor = isOnline ? "#22C55E" : "#EF4444";
   const outerBlueRing = isRoadCaptain
@@ -99,31 +101,21 @@ function buildNodeIcon(node: RenderNode): L.DivIcon {
     : "";
 
   if (partner || customPartnerName) {
-    const partnerDisplayName = partner ? partner.name : customPartnerName!;
     const avatarA = buildAvatarSpan(primary.name, primary.avatar_url, 30);
     const avatarB = partner
       ? buildAvatarSpan(partner.name, partner.avatar_url, 30)
-      : buildAvatarSpan(partnerDisplayName, null, 30);
-
-    const captionText = `${primary.name} boncengan dengan ${partnerDisplayName}${
-      motorLabel ? `, Motor ${motorLabel}` : ""
-    }`;
+      : buildAvatarSpan(customPartnerName!, null, 30);
 
     return L.divIcon({
       className: "ludo-tandem-marker",
-      iconSize: [74, 46],
-      iconAnchor: [37, 23],
+      iconSize: [70, 42],
+      iconAnchor: [35, 21],
       html: `
-        <div style="position:relative;display:flex;flex-direction:column;align-items:center;">
-          <div style="position:relative;display:inline-flex;align-items:center;justify-content:center;border-radius:9999px;padding:2px;background:#09090B;${outerBlueRing}">
-            ${sosOverlay}
-            <div style="display:flex;align-items:center;gap:2px;border-radius:9999px;border:3px solid ${statusRingColor};background:#18181B;padding:2px;box-shadow:0 4px 12px rgba(0,0,0,0.65);">
-              ${avatarA}
-              <span style="margin-left:-8px;border-radius:9999px;border:1.5px solid #09090B;display:inline-flex;">${avatarB}</span>
-            </div>
-          </div>
-          <div style="margin-top:3px;max-width:210px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:rgba(9,9,11,0.92);border:1px solid ${statusRingColor};color:#FAFAFA;font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:8px;box-shadow:0 3px 8px rgba(0,0,0,0.6);">
-            ${escapeHtml(captionText)}
+        <div style="position:relative;display:inline-flex;align-items:center;justify-content:center;border-radius:9999px;padding:2px;background:#09090B;${outerBlueRing}">
+          ${sosOverlay}
+          <div style="display:flex;align-items:center;gap:2px;border-radius:9999px;border:3px solid ${statusRingColor};background:#18181B;padding:2px;box-shadow:0 4px 12px rgba(0,0,0,0.65);">
+            ${avatarA}
+            <span style="margin-left:-8px;border-radius:9999px;border:1.5px solid #09090B;display:inline-flex;">${avatarB}</span>
           </div>
         </div>
       `,
@@ -153,14 +145,24 @@ function buildNodeIcon(node: RenderNode): L.DivIcon {
   });
 }
 
-function buildDestinationIcon(): L.DivIcon {
+function buildDestinationIcon(isReturnMode = false): L.DivIcon {
+  const bg = isReturnMode
+    ? "linear-gradient(135deg,#10B981,#0284C7)"
+    : "linear-gradient(135deg,#F97316,#DC2626)";
+  const shadow = isReturnMode
+    ? "0 6px 16px rgba(16,185,129,0.75)"
+    : "0 6px 16px rgba(249,115,22,0.75)";
+  const symbol = isReturnMode ? "⌂" : "★";
+
   return L.divIcon({
     className: "ludo-destination-marker",
     iconSize: [38, 38],
     iconAnchor: [19, 34],
     html: `
-      <div style="display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9999px;background:linear-gradient(135deg,#F97316,#DC2626);border:3px solid #FFFFFF;box-shadow:0 6px 16px rgba(249,115,22,0.75);color:#FFFFFF;font-size:16px;font-weight:900;">
-        ★
+      <div style="display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9999px;background:${bg};border:3px solid #FFFFFF;box-shadow:${shadow};color:#FFFFFF;font-size:${
+        isReturnMode ? "18px" : "16px"
+      };font-weight:900;">
+        ${symbol}
       </div>
     `,
   });
@@ -172,6 +174,7 @@ interface LeafletCanvasProps {
   destination: DestinationInfo | null;
   isRoadCaptain: boolean;
   pickDestinationMode: boolean;
+  pickModePrompt?: string;
   isFullScreen: boolean;
   onEnterFullScreen?: () => void;
   onExitFullScreen?: () => void;
@@ -185,6 +188,7 @@ function LeafletMapCanvas({
   destination,
   isRoadCaptain,
   pickDestinationMode,
+  pickModePrompt,
   isFullScreen,
   onEnterFullScreen,
   onExitFullScreen,
@@ -324,6 +328,13 @@ function LeafletMapCanvas({
   const originLng = effectiveOrigin?.lng ?? null;
   const destLat = destination?.lat ?? null;
   const destLng = destination?.lng ?? null;
+  const isReturnMode = Boolean(destination?.isReturnMode);
+  const prevTargetSigRef = useRef<string>("");
+  const targetSig = `${isReturnMode ? "R" : "D"}:${destLat ?? ""},${destLng ?? ""}`;
+  if (prevTargetSigRef.current && prevTargetSigRef.current !== targetSig) {
+    hasFittedRef.current = false;
+  }
+  prevTargetSigRef.current = targetSig;
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -401,8 +412,12 @@ function LeafletMapCanvas({
     if (hasDestinationCoords && destLat !== null && destLng !== null) {
       const destCoords: [number, number] = [destLat, destLng];
       bounds.push(destCoords);
+      const destHeading = isReturnMode
+        ? "Titik Kumpul Pertama (Arah Pulang)"
+        : "Titik Tujuan Touring";
+      const destHeadingColor = isReturnMode ? "#34D399" : "#FB923C";
       const destPopup = `<div style="min-width:180px;font-family:system-ui,sans-serif;">
-        <div style="font-size:11px;font-weight:800;color:#FB923C;text-transform:uppercase;">Titik Tujuan Touring</div>
+        <div style="font-size:11px;font-weight:800;color:${destHeadingColor};text-transform:uppercase;">${destHeading}</div>
         <div style="font-size:13px;font-weight:700;color:#FAFAFA;margin-top:2px;">${escapeHtml(
           destination?.name
         )}</div>
@@ -411,13 +426,14 @@ function LeafletMapCanvas({
 
       if (!destMarkerRef.current) {
         destMarkerRef.current = L.marker(destCoords, {
-          icon: buildDestinationIcon(),
+          icon: buildDestinationIcon(isReturnMode),
           zIndexOffset: 900,
         })
           .bindPopup(destPopup, { className: "ludo-dark-popup" })
           .addTo(map);
       } else {
         destMarkerRef.current.setLatLng(destCoords);
+        destMarkerRef.current.setIcon(buildDestinationIcon(isReturnMode));
         destMarkerRef.current.setPopupContent(destPopup);
       }
     } else if (destMarkerRef.current) {
@@ -551,7 +567,7 @@ function LeafletMapCanvas({
       }
       hasFittedRef.current = true;
     }
-  }, [renderNodes, hasDestinationCoords, destLat, destLng, destination?.name]);
+  }, [renderNodes, hasDestinationCoords, destLat, destLng, destination?.name, isReturnMode]);
 
   // Rute jalan terbaik (OSRM) yang selalu dipertahankan dan tidak pernah hilang sebelum sampai tujuan
   useEffect(() => {
@@ -746,7 +762,7 @@ function LeafletMapCanvas({
             isFullScreen ? "left-3 top-16" : "left-3 top-3"
           }`}
         >
-          Ketuk titik lokasi tujuan akhir di peta
+          {pickModePrompt || "Ketuk titik lokasi tujuan akhir di peta"}
         </div>
       )}
 
@@ -800,6 +816,7 @@ export default function RadarMap({
   destination = null,
   isRoadCaptain = false,
   pickDestinationMode = false,
+  pickModePrompt,
   onPickDestination,
   onRouteInfo,
 }: RadarMapProps) {
@@ -829,6 +846,7 @@ export default function RadarMap({
         destination={destination}
         isRoadCaptain={isRoadCaptain}
         pickDestinationMode={pickDestinationMode}
+        pickModePrompt={pickModePrompt}
         isFullScreen={true}
         onExitFullScreen={() => setIsFullScreen(false)}
         onPickDestination={onPickDestination}
@@ -846,6 +864,7 @@ export default function RadarMap({
       destination={destination}
       isRoadCaptain={isRoadCaptain}
       pickDestinationMode={pickDestinationMode}
+      pickModePrompt={pickModePrompt}
       isFullScreen={false}
       onEnterFullScreen={() => setIsFullScreen(true)}
       onPickDestination={onPickDestination}

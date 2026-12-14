@@ -33,9 +33,13 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="id" className="dark">
-      <body className="min-h-screen bg-obsidian-950 font-sans text-zinc-100 antialiased selection:bg-orange-500/30 selection:text-orange-100">
+      <body className="ludo-theme-bg relative min-h-screen font-sans text-zinc-100 antialiased selection:bg-orange-500/30 selection:text-orange-100">
+        <div
+          aria-hidden="true"
+          className="ludo-theme-logo-layer pointer-events-none fixed inset-0 z-0"
+        />
         <AppProvider>
-          <div className="flex min-h-screen flex-col">
+          <div className="relative z-10 flex min-h-screen flex-col">
             <Navbar />
             <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-5 sm:px-6 md:pb-12 md:pt-7">
               {children}

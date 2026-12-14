@@ -40,6 +40,16 @@ export async function GET(
     const { approved } = await loadTourParticipantsDetailed(tourId);
     return NextResponse.json({
       participants: approved,
+      tour_target: {
+        status: access.tour.status,
+        destination: access.tour.destination,
+        dest_lat: access.tour.dest_lat,
+        dest_lng: access.tour.dest_lng,
+        meeting_point: access.tour.meeting_point,
+        meeting_lat: access.tour.meeting_lat,
+        meeting_lng: access.tour.meeting_lng,
+        return_mode: access.tour.return_mode,
+      },
       synced_at: new Date().toISOString(),
     });
   } catch (error) {

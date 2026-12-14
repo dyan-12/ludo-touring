@@ -94,9 +94,17 @@ export async function PATCH(
     const body = await req.json();
     const hasDestinationPatch =
       body?.dest_lat !== undefined || body?.dest_lng !== undefined;
+    const hasMeetingPatch =
+      body?.meeting_lat !== undefined || body?.meeting_lng !== undefined;
+    const hasReturnModePatch = typeof body?.return_mode === "boolean";
     const hasStatusPatch = body?.status !== undefined;
 
-    if (!hasDestinationPatch && !hasStatusPatch) {
+    if (
+      !hasDestinationPatch &&
+      !hasMeetingPatch &&
+      !hasReturnModePatch &&
+      !hasStatusPatch
+    ) {
       return NextResponse.json(
         { error: "Tidak ada data pembaruan yang dikirim." },
         { status: 400 }
@@ -124,37 +132,54 @@ export async function PATCH(
       );
     }
 
+    const isCreatorOrAdmin =
+      existing.created_by === currentUser.id || currentUser.role === "admin";
+
+    const [myParticipant] = await db
+      .select({ role: tourParticipants.role })
+      .from(tourParticipants)
+      .where(
+        and(
+          eq(tourParticipants.tour_id, tourId),
+          eq(tourParticipants.user_id, currentUser.id),
+          eq(tourParticipants.approval_status, "approved")
+        )
+      )
+      .limit(1);
+
+    const isRoadCaptain = myParticipant?.role === "Road Captain";
+
     const updates: {
       status?: string;
       dest_lat?: number | null;
       dest_lng?: number | null;
       destination?: string;
+      meeting_lat?: number | null;
+      meeting_lng?: number | null;
+      meeting_point?: string;
+      return_mode?: boolean;
     } = {};
 
     if (hasStatusPatch) {
-      if (existing.created_by !== currentUser.id && currentUser.role !== "admin") {
+      const canFinishAsRoadCaptain =
+        isRoadCaptain && body.status === "completed";
+      if (!isCreatorOrAdmin && !canFinishAsRoadCaptain) {
         return NextResponse.json(
-          { error: "Hanya Pembuat Acara atau Admin yang berhak mengubah status touring." },
+          {
+            error:
+              "Hanya Road Captain, Pembuat Acara, atau Admin yang berhak mengubah status touring.",
+          },
           { status: 403 }
         );
       }
       updates.status = body.status;
+      if (body.status === "completed" && !hasReturnModePatch) {
+        updates.return_mode = false;
+      }
     }
 
     if (hasDestinationPatch) {
-      const [myParticipant] = await db
-        .select({ role: tourParticipants.role })
-        .from(tourParticipants)
-        .where(
-          and(
-            eq(tourParticipants.tour_id, tourId),
-            eq(tourParticipants.user_id, currentUser.id),
-            eq(tourParticipants.approval_status, "approved")
-          )
-        )
-        .limit(1);
-
-      if (myParticipant?.role !== "Road Captain") {
+      if (!isRoadCaptain) {
         return NextResponse.json(
           {
             error:
@@ -178,6 +203,46 @@ export async function PATCH(
       if (nextLabel) {
         updates.destination = nextLabel;
       }
+    }
+
+    if (hasMeetingPatch) {
+      if (!isRoadCaptain && !isCreatorOrAdmin) {
+        return NextResponse.json(
+          {
+            error:
+              "Hanya Road Captain yang berhak menentukan titik kumpul di peta.",
+          },
+          { status: 403 }
+        );
+      }
+
+      const meetingLat = parseCoordinate(body?.meeting_lat, -90, 90);
+      const meetingLng = parseCoordinate(body?.meeting_lng, -180, 180);
+      if (meetingLat === null || meetingLng === null) {
+        return NextResponse.json(
+          { error: "Koordinat titik kumpul tidak valid." },
+          { status: 400 }
+        );
+      }
+      updates.meeting_lat = meetingLat;
+      updates.meeting_lng = meetingLng;
+      const nextMeetingLabel = cleanText(body?.meeting_point, 160);
+      if (nextMeetingLabel) {
+        updates.meeting_point = nextMeetingLabel;
+      }
+    }
+
+    if (hasReturnModePatch) {
+      if (!isRoadCaptain) {
+        return NextResponse.json(
+          {
+            error:
+              "Hanya Road Captain yang dapat mengaktifkan arah pulang ke titik kumpul.",
+          },
+          { status: 403 }
+        );
+      }
+      updates.return_mode = Boolean(body.return_mode);
     }
 
     const [updated] = await db

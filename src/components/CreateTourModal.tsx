@@ -47,6 +47,8 @@ export function CreateTourModal({
       title: title.trim(),
       date: date.trim(),
       meeting_point: meetingPoint.trim(),
+      meeting_lat: null as number | null,
+      meeting_lng: null as number | null,
       destination: destination.trim(),
       dest_lat: destLat,
       dest_lng: destLng,
@@ -61,6 +63,32 @@ export function CreateTourModal({
 
     setSubmitting(true);
     try {
+      // Coba ambil koordinat awal Titik Kumpul (timeout singkat agar tidak menghambat)
+      try {
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 1800);
+        const geoRes = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&countrycodes=id&limit=1&q=${encodeURIComponent(
+            payload.meeting_point
+          )}`,
+          { signal: ac.signal }
+        );
+        clearTimeout(timer);
+        if (geoRes.ok) {
+          const hits = (await geoRes.json()) as Array<{ lat: string; lon: string }>;
+          if (Array.isArray(hits) && hits[0]) {
+            const mLat = Number(Number(hits[0].lat).toFixed(6));
+            const mLng = Number(Number(hits[0].lon).toFixed(6));
+            if (Number.isFinite(mLat) && Number.isFinite(mLng)) {
+              payload.meeting_lat = mLat;
+              payload.meeting_lng = mLng;
+            }
+          }
+        }
+      } catch {
+        // Jika geocoding gagal/timeout, tetap lanjutkan pembuatan jadwal
+      }
+
       const res = await fetch("/api/tours", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

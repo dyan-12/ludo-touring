@@ -6,8 +6,11 @@ import Link from "next/link";
 import {
   AlertTriangle,
   CheckCircle2,
+  CornerDownLeft,
   ExternalLink,
   Flag,
+  FlagOff,
+  Home,
   LocateFixed,
   MessageCircle,
   Navigation,
@@ -37,36 +40,53 @@ const RadarMap = dynamic(() => import("./RadarMap"), {
   ),
 });
 
+export interface TourTargetPatch {
+  status?: string;
+  destination?: string;
+  dest_lat?: number | null;
+  dest_lng?: number | null;
+  meeting_point?: string;
+  meeting_lat?: number | null;
+  meeting_lng?: number | null;
+  return_mode?: boolean;
+}
+
 interface LiveRadarTabProps {
   tourId: number;
   tourTitle: string;
   tourCode: string;
+  tourStatus: string;
   destinationName: string;
   destLat: number | null;
   destLng: number | null;
+  meetingPointName: string;
+  meetingLat: number | null;
+  meetingLng: number | null;
+  returnMode: boolean;
   isJoined: boolean;
   currentUserId: number | null;
   participants: ParticipantItem[];
   onParticipantsSynced: (participants: ParticipantItem[]) => void;
-  onDestinationUpdated?: (next: {
-    destination: string;
-    dest_lat: number;
-    dest_lng: number;
-  }) => void;
+  onTourTargetUpdated?: (next: TourTargetPatch) => void;
 }
 
 export function LiveRadarTab({
   tourId,
   tourTitle,
   tourCode,
+  tourStatus,
   destinationName,
   destLat,
   destLng,
+  meetingPointName,
+  meetingLat,
+  meetingLng,
+  returnMode,
   isJoined,
   currentUserId,
   participants,
   onParticipantsSynced,
-  onDestinationUpdated,
+  onTourTargetUpdated,
 }: LiveRadarTabProps) {
   const { showToast, confirmAction, wakeLockActive, toggleWakeLock } = useApp();
   const [radarActive, setRadarActive] = useState<boolean>(true);
@@ -74,8 +94,10 @@ export function LiveRadarTab({
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [syncing, setSyncing] = useState<boolean>(false);
 
-  const [pickDestMode, setPickDestMode] = useState<boolean>(false);
+  const [pickMode, setPickMode] = useState<"none" | "dest" | "meeting">("none");
   const [savingDest, setSavingDest] = useState<boolean>(false);
+  const [returningHome, setReturningHome] = useState<boolean>(false);
+  const [finishingTrip, setFinishingTrip] = useState<boolean>(false);
   const [routeInfo, setRouteInfo] = useState<RouteMetrics | null>(null);
 
   const [sosModalOpen, setSosModalOpen] = useState<boolean>(false);
@@ -90,46 +112,73 @@ export function LiveRadarTab({
     () => participants.find((p) => p.user_id === currentUserId) ?? null,
     [participants, currentUserId]
   );
+  const activeTargetName = returnMode
+    ? `Titik Kumpul: ${meetingPointName}`
+    : destinationName;
+  const activeTargetLat = returnMode ? meetingLat : destLat;
+  const activeTargetLng = returnMode ? meetingLng : destLng;
+
   const destinationProp = useMemo(
     () => ({
-      name: destinationName,
-      lat: destLat,
-      lng: destLng,
+      name: activeTargetName,
+      lat: activeTargetLat,
+      lng: activeTargetLng,
+      isReturnMode: returnMode,
     }),
-    [destinationName, destLat, destLng]
+    [activeTargetName, activeTargetLat, activeTargetLng, returnMode]
   );
   const isRoadCaptain = myParticipant?.role === "Road Captain";
+  const isCompleted = tourStatus === "completed";
 
-  const handleSaveDestination = useCallback(
+  const handleSaveMapPin = useCallback(
     async (lat: number, lng: number) => {
-      if (!isRoadCaptain || savingDest) return;
+      if (!isRoadCaptain || savingDest || pickMode === "none") return;
+      const pickingMeeting = pickMode === "meeting";
       setSavingDest(true);
       try {
+        const payload = pickingMeeting
+          ? { meeting_lat: lat, meeting_lng: lng, return_mode: true }
+          : { dest_lat: lat, dest_lng: lng };
+
         const res = await fetch(`/api/tours/${tourId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ dest_lat: lat, dest_lng: lng }),
+          body: JSON.stringify(payload),
         });
         const data = await res.json();
         if (!res.ok) {
           showToast(
-            data?.error ?? "Gagal menyimpan titik lokasi tujuan.",
+            data?.error ?? "Gagal menyimpan titik koordinat peta.",
             "error"
           );
           return;
         }
-        onDestinationUpdated?.({
-          destination: data.tour?.destination ?? destinationName,
-          dest_lat: lat,
-          dest_lng: lng,
-        });
-        setPickDestMode(false);
-        showToast(
-          "Titik lokasi tujuan & rute terbaik berhasil diperbarui!",
-          "success"
-        );
+
+        if (pickingMeeting) {
+          onTourTargetUpdated?.({
+            meeting_point: data.tour?.meeting_point ?? meetingPointName,
+            meeting_lat: lat,
+            meeting_lng: lng,
+            return_mode: true,
+          });
+          showToast(
+            "Titik Kumpul Pertama dikunci! Arah peta & rute menuju perjalanan pulang.",
+            "success"
+          );
+        } else {
+          onTourTargetUpdated?.({
+            destination: data.tour?.destination ?? destinationName,
+            dest_lat: lat,
+            dest_lng: lng,
+          });
+          showToast(
+            "Titik lokasi tujuan & rute terbaik berhasil diperbarui!",
+            "success"
+          );
+        }
+        setPickMode("none");
       } catch {
-        showToast("Koneksi gagal saat menyimpan titik tujuan.", "error");
+        showToast("Koneksi gagal saat menyimpan titik lokasi.", "error");
       } finally {
         setSavingDest(false);
       }
@@ -137,12 +186,163 @@ export function LiveRadarTab({
     [
       isRoadCaptain,
       savingDest,
+      pickMode,
       tourId,
       showToast,
-      onDestinationUpdated,
+      onTourTargetUpdated,
+      meetingPointName,
       destinationName,
     ]
   );
+
+  const handleContinueHome = useCallback(async () => {
+    if (!isRoadCaptain || returningHome || savingDest || finishingTrip) return;
+
+    // Jika mode pulang sudah aktif, Road Captain dapat beralih kembali ke tujuan awal bila diperlukan
+    if (returnMode) {
+      setReturningHome(true);
+      try {
+        const res = await fetch(`/api/tours/${tourId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ return_mode: false }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data?.error ?? "Gagal mengubah arah rute peta.", "error");
+          return;
+        }
+        onTourTargetUpdated?.({ return_mode: false });
+        setPickMode("none");
+        showToast("Arah peta dikembalikan menuju tujuan touring.", "info");
+      } catch {
+        showToast("Koneksi gagal saat mengubah arah rute.", "error");
+      } finally {
+        setReturningHome(false);
+      }
+      return;
+    }
+
+    setReturningHome(true);
+    try {
+      let targetMeetingLat = meetingLat;
+      let targetMeetingLng = meetingLng;
+
+      if (targetMeetingLat === null || targetMeetingLng === null) {
+        // Coba cari koordinat Titik Kumpul Pertama otomatis via Nominatim
+        try {
+          const geoRes = await fetch(
+            `https://nominatim.openstreetmap.org/search?format=json&countrycodes=id&limit=1&q=${encodeURIComponent(
+              meetingPointName
+            )}`
+          );
+          if (geoRes.ok) {
+            const hits = (await geoRes.json()) as Array<{ lat: string; lon: string }>;
+            if (Array.isArray(hits) && hits[0]) {
+              const parsedLat = Number(Number(hits[0].lat).toFixed(6));
+              const parsedLng = Number(Number(hits[0].lon).toFixed(6));
+              if (Number.isFinite(parsedLat) && Number.isFinite(parsedLng)) {
+                targetMeetingLat = parsedLat;
+                targetMeetingLng = parsedLng;
+              }
+            }
+          }
+        } catch {
+          // Abaikan error geocoding; fallback ke pilih titik di peta
+        }
+      }
+
+      if (targetMeetingLat === null || targetMeetingLng === null) {
+        setPickMode("meeting");
+        showToast(
+          `Ketuk lokasi Titik Kumpul Pertama (${meetingPointName}) di peta untuk mengarahkan rute pulang.`,
+          "info"
+        );
+        return;
+      }
+
+      const res = await fetch(`/api/tours/${tourId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          meeting_lat: targetMeetingLat,
+          meeting_lng: targetMeetingLng,
+          return_mode: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data?.error ?? "Gagal mengaktifkan rute pulang.", "error");
+        return;
+      }
+      onTourTargetUpdated?.({
+        meeting_lat: targetMeetingLat,
+        meeting_lng: targetMeetingLng,
+        return_mode: true,
+      });
+      setPickMode("none");
+      showToast(
+        `Lanjutkan pulang! Arah peta diarahkan kembali ke Titik Kumpul (${meetingPointName}).`,
+        "success"
+      );
+    } catch {
+      showToast("Koneksi gagal saat mengaktifkan rute pulang.", "error");
+    } finally {
+      setReturningHome(false);
+    }
+  }, [
+    isRoadCaptain,
+    returningHome,
+    savingDest,
+    finishingTrip,
+    returnMode,
+    tourId,
+    meetingLat,
+    meetingLng,
+    meetingPointName,
+    showToast,
+    onTourTargetUpdated,
+  ]);
+
+  const handleFinishTrip = useCallback(async () => {
+    if (!isRoadCaptain || finishingTrip || isCompleted) return;
+    const ok = await confirmAction({
+      title: "Selesaikan Perjalanan Touring?",
+      description:
+        "Status perjalanan akan diubah menjadi Selesai untuk seluruh anggota rombongan.",
+      confirmLabel: "Ya, Selesaikan Perjalanan",
+    });
+    if (!ok) return;
+
+    setFinishingTrip(true);
+    try {
+      const res = await fetch(`/api/tours/${tourId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "completed", return_mode: false }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data?.error ?? "Gagal menyelesaikan perjalanan.", "error");
+        return;
+      }
+      onTourTargetUpdated?.({ status: "completed", return_mode: false });
+      setPickMode("none");
+      showToast("Perjalanan touring resmi diselesaikan!", "success");
+    } catch {
+      showToast("Koneksi gagal saat menyelesaikan perjalanan.", "error");
+    } finally {
+      setFinishingTrip(false);
+    }
+  }, [
+    isRoadCaptain,
+    finishingTrip,
+    isCompleted,
+    confirmAction,
+    tourId,
+    showToast,
+    onTourTargetUpdated,
+  ]);
 
   const sosList = useMemo(
     () => participants.filter((p) => p.is_sos),
@@ -160,10 +360,13 @@ export function LiveRadarTab({
         onParticipantsSynced(data.participants);
         setLastSyncAt(new Date().toISOString());
       }
+      if (data?.tour_target) {
+        onTourTargetUpdated?.(data.tour_target as TourTargetPatch);
+      }
     } catch {
       // Abaikan error sementara saat polling
     }
-  }, [tourId, onParticipantsSynced]);
+  }, [tourId, onParticipantsSynced, onTourTargetUpdated]);
 
   const getBrowserCoords = useCallback((): Promise<{
     lat: number;
@@ -515,14 +718,30 @@ export function LiveRadarTab({
         </div>
       </div>
 
-      {/* Bar Tujuan & Rute Terbaik (Khusus Road Captain tentukan titik tujuan) */}
+      {/* Bar Tujuan, Rute Terbaik, Lanjutkan Pulang & Selesaikan Perjalanan */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-obsidian-900 p-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Flag className="h-4 w-4 text-orange-400" />
+            {returnMode ? (
+              <Home className="h-4 w-4 text-emerald-400" />
+            ) : (
+              <Flag className="h-4 w-4 text-orange-400" />
+            )}
             <span className="text-xs font-bold text-white sm:text-sm">
-              Tujuan Akhir: {destinationName}
+              {returnMode
+                ? `Arah Pulang (Tikum): ${meetingPointName}`
+                : `Tujuan Akhir: ${destinationName}`}
             </span>
+            {returnMode && (
+              <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
+                Mode Pulang
+              </span>
+            )}
+            {isCompleted && (
+              <span className="inline-flex items-center gap-1 rounded-lg border border-zinc-600/60 bg-zinc-700/40 px-2 py-0.5 text-[11px] font-bold text-zinc-200">
+                Perjalanan Selesai
+              </span>
+            )}
             {routeInfo && (
               <span className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold text-sky-300">
                 <Navigation className="h-3 w-3" />
@@ -531,8 +750,10 @@ export function LiveRadarTab({
             )}
           </div>
           <p className="text-[11px] text-zinc-400">
-            {destLat !== null && destLng !== null
-              ? `Koordinat tujuan: ${destLat.toFixed(5)}, ${destLng.toFixed(5)} (garis biru menunjukkan rute jalan terbaik)`
+            {activeTargetLat !== null && activeTargetLng !== null
+              ? `Koordinat ${returnMode ? "titik kumpul" : "tujuan"}: ${activeTargetLat.toFixed(
+                  5
+                )}, ${activeTargetLng.toFixed(5)} (garis biru menunjukkan rute jalan terbaik)`
               : isRoadCaptain
               ? "Titik lokasi tujuan belum dikunci. Tekan tombol di kanan untuk menandai di peta."
               : "Menunggu Road Captain menandai titik lokasi tujuan di peta."}
@@ -540,9 +761,9 @@ export function LiveRadarTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {destLat !== null && destLng !== null && (
+          {activeTargetLat !== null && activeTargetLng !== null && (
             <a
-              href={`https://www.google.com/maps/dir/?api=1&destination=${destLat},${destLng}&travelmode=driving`}
+              href={`https://www.google.com/maps/dir/?api=1&destination=${activeTargetLat},${activeTargetLng}&travelmode=driving`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs font-bold text-sky-300 transition hover:bg-sky-500 hover:text-white"
@@ -553,25 +774,69 @@ export function LiveRadarTab({
           )}
 
           {isRoadCaptain && (
-            <button
-              type="button"
-              disabled={savingDest}
-              onClick={() => setPickDestMode((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
-                pickDestMode
-                  ? "bg-orange-600 text-white shadow-glow"
-                  : "border border-orange-500/40 bg-orange-500/15 text-orange-300 hover:bg-orange-500 hover:text-white"
-              }`}
-            >
-              <Flag className="h-3.5 w-3.5" />
-              {savingDest
-                ? "Menyimpan..."
-                : pickDestMode
-                ? "Batal Pilih Titik"
-                : destLat !== null
-                ? "Geser Titik Tujuan"
-                : "Tentukan Titik di Peta"}
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={savingDest}
+                onClick={() =>
+                  setPickMode((prev) =>
+                    prev !== "none" ? "none" : returnMode ? "meeting" : "dest"
+                  )
+                }
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                  pickMode !== "none"
+                    ? "bg-orange-600 text-white shadow-glow"
+                    : "border border-orange-500/40 bg-orange-500/15 text-orange-300 hover:bg-orange-500 hover:text-white"
+                }`}
+              >
+                <Flag className="h-3.5 w-3.5" />
+                {savingDest
+                  ? "Menyimpan..."
+                  : pickMode !== "none"
+                  ? "Batal Pilih Titik"
+                  : returnMode
+                  ? "Geser Titik Kumpul"
+                  : destLat !== null
+                  ? "Geser Titik Tujuan"
+                  : "Tentukan Titik di Peta"}
+              </button>
+
+              <button
+                type="button"
+                disabled={returningHome || savingDest || finishingTrip}
+                onClick={() => void handleContinueHome()}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition disabled:opacity-50 ${
+                  returnMode
+                    ? "border border-amber-500/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500 hover:text-obsidian-950"
+                    : "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-600 hover:text-white"
+                }`}
+              >
+                <CornerDownLeft className="h-3.5 w-3.5" />
+                {returningHome
+                  ? "Memproses..."
+                  : returnMode
+                  ? "Kembali ke Tujuan Awal"
+                  : "Lanjutkan Pulang"}
+              </button>
+
+              <button
+                type="button"
+                disabled={finishingTrip || isCompleted}
+                onClick={() => void handleFinishTrip()}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  isCompleted
+                    ? "border border-zinc-700 bg-zinc-800 text-zinc-400"
+                    : "border border-red-500/50 bg-gradient-to-r from-orange-600 to-red-600 text-white shadow-glow hover:brightness-110"
+                }`}
+              >
+                <FlagOff className="h-3.5 w-3.5" />
+                {finishingTrip
+                  ? "Menyelesaikan..."
+                  : isCompleted
+                  ? "Perjalanan Selesai"
+                  : "Selesaikan Perjalanan"}
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -582,8 +847,13 @@ export function LiveRadarTab({
         currentUserId={currentUserId}
         destination={destinationProp}
         isRoadCaptain={isRoadCaptain}
-        pickDestinationMode={pickDestMode}
-        onPickDestination={(lat, lng) => void handleSaveDestination(lat, lng)}
+        pickDestinationMode={pickMode !== "none"}
+        pickModePrompt={
+          pickMode === "meeting"
+            ? "Ketuk lokasi Titik Kumpul Pertama di peta"
+            : "Ketuk titik lokasi tujuan akhir di peta"
+        }
+        onPickDestination={(lat, lng) => void handleSaveMapPin(lat, lng)}
         onRouteInfo={setRouteInfo}
       />
 
@@ -601,6 +871,9 @@ export function LiveRadarTab({
         </span>
         <span className="inline-flex items-center gap-1.5 text-orange-300">
           ★ Titik Tujuan
+        </span>
+        <span className="inline-flex items-center gap-1.5 text-emerald-300">
+          ⌂ Titik Kumpul (Pulang)
         </span>
         <span className="inline-flex items-center gap-1.5 text-red-300">
           <span className="h-3 w-3 rounded-full bg-red-600" /> SOS Darurat
