@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { ArrowLeft, Crosshair, Maximize2 } from "lucide-react";
@@ -33,6 +34,9 @@ interface RadarMapProps {
 }
 
 const DEFAULT_CENTER: [number, number] = [-6.9175, 107.6191];
+const PRIMARY_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const FALLBACK_TILE_URL =
+  "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
 
 function escapeHtml(raw: string | null | undefined): string {
   return String(raw ?? "")
@@ -106,24 +110,40 @@ function buildDestinationIcon(): L.DivIcon {
   });
 }
 
-export default function RadarMap({
+interface LeafletCanvasProps {
+  participants: ParticipantItem[];
+  currentUserId: number | null;
+  destination: DestinationInfo | null;
+  isRoadCaptain: boolean;
+  pickDestinationMode: boolean;
+  isFullScreen: boolean;
+  onEnterFullScreen?: () => void;
+  onExitFullScreen?: () => void;
+  onPickDestination?: (lat: number, lng: number) => void;
+  onRouteInfo?: (info: RouteMetrics | null) => void;
+}
+
+function LeafletMapCanvas({
   participants,
   currentUserId,
-  destination = null,
-  isRoadCaptain = false,
-  pickDestinationMode = false,
+  destination,
+  isRoadCaptain,
+  pickDestinationMode,
+  isFullScreen,
+  onEnterFullScreen,
+  onExitFullScreen,
   onPickDestination,
   onRouteInfo,
-}: RadarMapProps) {
+}: LeafletCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const tileLayerRef = useRef<L.TileLayer | null>(null);
-  const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
+  const destMarkerRef = useRef<L.Marker | null>(null);
+  const riderMarkersRef = useRef<
+    Map<number, { marker: L.Marker; iconSig: string }>
+  >(new Map());
   const hasFittedRef = useRef<boolean>(false);
   const lastRouteKeyRef = useRef<string>("");
-
-  const [isFullScreen, setIsFullScreen] = useState(false);
 
   const pickModeRef = useRef<boolean>(false);
   const onPickRef = useRef<((lat: number, lng: number) => void) | undefined>(
@@ -146,7 +166,6 @@ export default function RadarMap({
     destination && destination.lat !== null && destination.lng !== null
   );
 
-  // Tentukan titik asal rute: prioritas posisi user saat ini, fallback ke Road Captain atau rider pertama
   const originCoords = useMemo(() => {
     const me = locatedParticipants.find((p) => p.user_id === currentUserId);
     if (me && me.lat !== null && me.lng !== null) {
@@ -163,6 +182,7 @@ export default function RadarMap({
     return null;
   }, [locatedParticipants, currentUserId]);
 
+  // Inisialisasi peta sekali saja — tile peta tetap stabil di layar tanpa di-redraw setiap 2 detik
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -174,21 +194,30 @@ export default function RadarMap({
       fadeAnimation: false,
     });
 
-    const tileLayer = L.tileLayer(
-      "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-      {
-        maxZoom: 19,
-        keepBuffer: 4,
-        updateWhenIdle: false,
+    let switchedToFallback = false;
+    let errorCount = 0;
+
+    const tileLayer = L.tileLayer(PRIMARY_TILE_URL, {
+      maxZoom: 19,
+      keepBuffer: 4,
+      updateWhenIdle: false,
+    }).addTo(map);
+
+    tileLayer.on("tileerror", () => {
+      if (switchedToFallback) return;
+      errorCount += 1;
+      if (errorCount >= 3) {
+        switchedToFallback = true;
+        tileLayer.setUrl(FALLBACK_TILE_URL);
       }
-    ).addTo(map);
-    tileLayerRef.current = tileLayer;
+    });
 
     const routeGroup = L.layerGroup().addTo(map);
-    const layerGroup = L.layerGroup().addTo(map);
     mapRef.current = map;
     routeLayerRef.current = routeGroup;
-    markersLayerRef.current = layerGroup;
+
+    const raf = requestAnimationFrame(() => map.invalidateSize({ animate: false }));
+    const t1 = setTimeout(() => map.invalidateSize({ animate: false }), 180);
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
@@ -205,49 +234,61 @@ export default function RadarMap({
       onPickRef.current(lat, lng);
     });
 
+    const markersSnapshot = riderMarkersRef.current;
+
     return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t1);
       resizeObserver?.disconnect();
+      markersSnapshot.clear();
+      destMarkerRef.current = null;
       map.remove();
       mapRef.current = null;
-      tileLayerRef.current = null;
-      markersLayerRef.current = null;
       routeLayerRef.current = null;
       hasFittedRef.current = false;
     };
   }, []);
 
-  // Render marker peserta + pin tujuan akhir
+  // Update posisi marker member setiap 2 detik secara mulus (setLatLng) tanpa menyentuh/menghapus tile peta
   useEffect(() => {
     const map = mapRef.current;
-    const layer = markersLayerRef.current;
-    if (!map || !layer) return;
-
-    layer.clearLayers();
+    if (!map) return;
 
     const bounds: [number, number][] = [];
 
     if (hasDestinationCoords && destination?.lat != null && destination?.lng != null) {
       const destCoords: [number, number] = [destination.lat, destination.lng];
       bounds.push(destCoords);
-      const destMarker = L.marker(destCoords, {
-        icon: buildDestinationIcon(),
-        zIndexOffset: 900,
-      });
-      destMarker.bindPopup(
-        `<div style="min-width:180px;font-family:system-ui,sans-serif;">
-          <div style="font-size:11px;font-weight:800;color:#FB923C;text-transform:uppercase;">Titik Tujuan Touring</div>
-          <div style="font-size:13px;font-weight:700;color:#FAFAFA;margin-top:2px;">${escapeHtml(
-            destination.name
-          )}</div>
-          <a href="https://www.google.com/maps/dir/?api=1&destination=${destination.lat},${destination.lng}&travelmode=driving" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px;font-size:11px;color:#60A5FA;font-weight:700;text-decoration:none;">Buka Rute Google Maps &rarr;</a>
-        </div>`,
-        { className: "ludo-dark-popup" }
-      );
-      destMarker.addTo(layer);
+      const destPopup = `<div style="min-width:180px;font-family:system-ui,sans-serif;">
+        <div style="font-size:11px;font-weight:800;color:#FB923C;text-transform:uppercase;">Titik Tujuan Touring</div>
+        <div style="font-size:13px;font-weight:700;color:#FAFAFA;margin-top:2px;">${escapeHtml(
+          destination.name
+        )}</div>
+        <a href="https://www.google.com/maps/dir/?api=1&destination=${destination.lat},${destination.lng}&travelmode=driving" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px;font-size:11px;color:#60A5FA;font-weight:700;text-decoration:none;">Buka Rute Google Maps &rarr;</a>
+      </div>`;
+
+      if (!destMarkerRef.current) {
+        destMarkerRef.current = L.marker(destCoords, {
+          icon: buildDestinationIcon(),
+          zIndexOffset: 900,
+        })
+          .bindPopup(destPopup, { className: "ludo-dark-popup" })
+          .addTo(map);
+      } else {
+        destMarkerRef.current.setLatLng(destCoords);
+        destMarkerRef.current.setPopupContent(destPopup);
+      }
+    } else if (destMarkerRef.current) {
+      destMarkerRef.current.remove();
+      destMarkerRef.current = null;
     }
+
+    const activeUserIds = new Set<number>();
 
     for (const p of locatedParticipants) {
       if (p.lat === null || p.lng === null) continue;
+      activeUserIds.add(p.user_id);
+
       const coords: [number, number] = [p.lat, p.lng];
       bounds.push(coords);
 
@@ -258,17 +299,6 @@ export default function RadarMap({
         destination?.lng != null &&
         calculateDistanceMeters(p.lat, p.lng, destination.lat, destination.lng) <=
           ARRIVAL_RADIUS_METERS;
-
-      const marker = L.marker(coords, {
-        icon: buildRiderIcon(p),
-        zIndexOffset: p.is_sos
-          ? 1000
-          : p.role === "Road Captain"
-          ? 700
-          : isMe
-          ? 500
-          : 100,
-      });
 
       const statusText = p.is_online
         ? `<span style="color:#4ADE80;font-weight:700;">● Online</span>`
@@ -307,8 +337,42 @@ export default function RadarMap({
         </div>
       `;
 
-      marker.bindPopup(popupHtml, { className: "ludo-dark-popup" });
-      marker.addTo(layer);
+      const iconSig = `${p.role}|${Boolean(p.is_online)}|${Boolean(p.is_sos)}|${
+        p.avatar_url ?? ""
+      }|${p.name}`;
+      const zOffset = p.is_sos
+        ? 1000
+        : p.role === "Road Captain"
+        ? 700
+        : isMe
+        ? 500
+        : 100;
+
+      const existing = riderMarkersRef.current.get(p.user_id);
+      if (!existing) {
+        const marker = L.marker(coords, {
+          icon: buildRiderIcon(p),
+          zIndexOffset: zOffset,
+        })
+          .bindPopup(popupHtml, { className: "ludo-dark-popup" })
+          .addTo(map);
+        riderMarkersRef.current.set(p.user_id, { marker, iconSig });
+      } else {
+        existing.marker.setLatLng(coords);
+        existing.marker.setZIndexOffset(zOffset);
+        if (existing.iconSig !== iconSig) {
+          existing.marker.setIcon(buildRiderIcon(p));
+          existing.iconSig = iconSig;
+        }
+        existing.marker.setPopupContent(popupHtml);
+      }
+    }
+
+    for (const [uid, entry] of Array.from(riderMarkersRef.current.entries())) {
+      if (!activeUserIds.has(uid)) {
+        entry.marker.remove();
+        riderMarkersRef.current.delete(uid);
+      }
     }
 
     if (!hasFittedRef.current && bounds.length > 0) {
@@ -338,7 +402,6 @@ export default function RadarMap({
       return;
     }
 
-    // Bulatkan origin ~30m agar tidak spam OSRM setiap 2 detik saat berhenti
     const oLat = Number(originCoords.lat.toFixed(4));
     const oLng = Number(originCoords.lng.toFixed(4));
     const dLat = Number(destination.lat.toFixed(6));
@@ -418,52 +481,6 @@ export default function RadarMap({
     };
   }, [originCoords, hasDestinationCoords, destination]);
 
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    document.body.style.overflow = isFullScreen ? "hidden" : "";
-
-    const syncMapSize = () => {
-      const map = mapRef.current;
-      if (!map) return;
-      map.invalidateSize({ animate: false });
-      tileLayerRef.current?.redraw();
-    };
-
-    const rafId = requestAnimationFrame(syncMapSize);
-    const t1 = setTimeout(syncMapSize, 100);
-    const t2 = setTimeout(() => {
-      syncMapSize();
-      if (isFullScreen && mapRef.current) {
-        const bounds: [number, number][] = locatedParticipants
-          .filter((p) => p.lat !== null && p.lng !== null)
-          .map((p) => [p.lat as number, p.lng as number]);
-        if (destination?.lat != null && destination?.lng != null) {
-          bounds.push([destination.lat, destination.lng]);
-        }
-        if (bounds.length === 1) {
-          mapRef.current.setView(bounds[0], 15);
-        } else if (bounds.length > 1) {
-          mapRef.current.fitBounds(bounds, { padding: [56, 56], maxZoom: 15 });
-        }
-      }
-    }, 260);
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isFullScreen) {
-        setIsFullScreen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-
-    return () => {
-      cancelAnimationFrame(rafId);
-      clearTimeout(t1);
-      clearTimeout(t2);
-      window.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = "";
-    };
-  }, [isFullScreen, locatedParticipants, destination]);
-
   const handleFitAll = () => {
     const map = mapRef.current;
     if (!map) return;
@@ -490,7 +507,8 @@ export default function RadarMap({
               left: 0,
               width: "100vw",
               height: "100dvh",
-              zIndex: 9999,
+              zIndex: 99999,
+              backgroundColor: "#1b1d24",
             }
           : undefined
       }
@@ -508,8 +526,8 @@ export default function RadarMap({
         ref={containerRef}
         style={
           isFullScreen
-            ? { width: "100vw", height: "100dvh", backgroundColor: "#1b1d24" }
-            : { backgroundColor: "#1b1d24" }
+            ? { width: "100vw", height: "100dvh", backgroundColor: "#e5e7eb" }
+            : { backgroundColor: "#e5e7eb" }
         }
         className={`${
           isFullScreen ? "h-full w-full" : "h-[360px] w-full sm:h-[440px]"
@@ -517,11 +535,11 @@ export default function RadarMap({
         aria-label="Peta Live Radar Rombongan"
       />
 
-      {isFullScreen && (
+      {isFullScreen && onExitFullScreen && (
         <button
           type="button"
-          onClick={() => setIsFullScreen(false)}
-          className="absolute left-3 top-4 z-[1100] inline-flex items-center gap-1.5 rounded-xl border border-orange-500/50 bg-obsidian-900/95 px-3.5 py-2 text-xs font-bold text-white shadow-xl backdrop-blur transition hover:bg-orange-600"
+          onClick={onExitFullScreen}
+          className="absolute left-3 top-4 z-[1100] inline-flex items-center gap-1.5 rounded-xl border border-orange-500/60 bg-obsidian-900/95 px-3.5 py-2 text-xs font-bold text-white shadow-xl backdrop-blur transition hover:bg-orange-600"
         >
           <ArrowLeft className="h-4 w-4 text-orange-400" />
           Kembali
@@ -554,10 +572,10 @@ export default function RadarMap({
           </button>
         )}
 
-        {!isFullScreen && (
+        {!isFullScreen && onEnterFullScreen && (
           <button
             type="button"
-            onClick={() => setIsFullScreen(true)}
+            onClick={onEnterFullScreen}
             className="flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-3 py-1.5 text-xs font-semibold text-zinc-100 shadow-lg backdrop-blur transition hover:border-sky-500/60 hover:text-sky-300"
           >
             <Maximize2 className="h-3.5 w-3.5 text-sky-400" />
@@ -579,5 +597,65 @@ export default function RadarMap({
         </div>
       )}
     </div>
+  );
+}
+
+export default function RadarMap({
+  participants,
+  currentUserId,
+  destination = null,
+  isRoadCaptain = false,
+  pickDestinationMode = false,
+  onPickDestination,
+  onRouteInfo,
+}: RadarMapProps) {
+  const [isFullScreen, setIsFullScreen] = useState(false);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.body.style.overflow = isFullScreen ? "hidden" : "";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && isFullScreen) {
+        setIsFullScreen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = "";
+    };
+  }, [isFullScreen]);
+
+  if (isFullScreen && typeof document !== "undefined") {
+    return createPortal(
+      <LeafletMapCanvas
+        key="fullscreen-map"
+        participants={participants}
+        currentUserId={currentUserId}
+        destination={destination}
+        isRoadCaptain={isRoadCaptain}
+        pickDestinationMode={pickDestinationMode}
+        isFullScreen={true}
+        onExitFullScreen={() => setIsFullScreen(false)}
+        onPickDestination={onPickDestination}
+        onRouteInfo={onRouteInfo}
+      />,
+      document.body
+    );
+  }
+
+  return (
+    <LeafletMapCanvas
+      key="inline-map"
+      participants={participants}
+      currentUserId={currentUserId}
+      destination={destination}
+      isRoadCaptain={isRoadCaptain}
+      pickDestinationMode={pickDestinationMode}
+      isFullScreen={false}
+      onEnterFullScreen={() => setIsFullScreen(true)}
+      onPickDestination={onPickDestination}
+      onRouteInfo={onRouteInfo}
+    />
   );
 }
