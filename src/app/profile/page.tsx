@@ -8,12 +8,10 @@ import {
   Check,
   Copy,
   Download,
-  Lock,
   Radio,
   RefreshCw,
   Save,
   Shield,
-  Smartphone,
   Trash2,
   User,
 } from "lucide-react";
@@ -32,8 +30,6 @@ export default function ProfilePage() {
     setRadarAlwaysOn,
     radarGpsState,
     lastHeartbeatAt,
-    wakeLockActive,
-    toggleWakeLock,
     apkPermissions,
     requestApkBackgroundPermission,
     requestApkBatteryUnrestricted,
@@ -375,40 +371,6 @@ export default function ProfilePage() {
               {radarAlwaysOn ? "Aktif" : "Mati"}
             </button>
           </div>
-
-          <div className="flex items-center justify-between rounded-2xl border border-zinc-800 bg-obsidian-950 p-3.5">
-            <div>
-              <p className="flex items-center gap-1.5 text-xs font-bold text-zinc-100">
-                <Smartphone className="h-3.5 w-3.5 text-orange-400" />
-                Jaga Layar HP Tetap Menyala
-              </p>
-              <p className="text-[11px] text-zinc-400">
-                Mencegah HP tidur saat dipasang di holder motor agar GPS tidak
-                diputus sistem operasi.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void toggleWakeLock()}
-              className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                wakeLockActive
-                  ? "bg-orange-500 text-white"
-                  : "border border-zinc-700 bg-obsidian-800 text-zinc-300"
-              }`}
-            >
-              {wakeLockActive ? "Menyala" : "Aktifkan"}
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-4 flex items-start gap-2 rounded-xl border border-zinc-800 bg-obsidian-950/70 p-3 text-[11px] text-zinc-400">
-          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-          <span>
-            <strong>Catatan Browser:</strong> Jika memakai browser biasa, GPS
-            berjalan selama tab terbuka. Untuk berjalan saat layar mati &
-            aplikasi ditutup, gunakan <strong>APK Android</strong> atau{" "}
-            <strong>OwnTracks/Traccar iPhone</strong> di bawah ini.
-          </span>
         </div>
       </div>
 
@@ -507,12 +469,6 @@ export default function ProfilePage() {
               </div>
             </div>
           )}
-
-          <ol className="mt-2.5 list-inside list-decimal space-y-1 text-[11px] text-zinc-400">
-            <li>Unduh &amp; install file <code className="text-zinc-200">ludo-touring.apk</code> dari tautan di atas.</li>
-            <li>Login ke akun Anda, lalu aktifkan <strong>&ldquo;Izinkan Lokasi Sepanjang Waktu&rdquo;</strong> dan <strong>&ldquo;Matikan Pembatasan Baterai&rdquo;</strong>.</li>
-            <li>Notifikasi <em>Ludo Touring Radar Aktif</em> akan menjaga GPS &amp; internet tetap mengirim lokasi di saku jaket.</li>
-          </ol>
         </div>
 
         {/* iPhone Section (Opsi 2: OwnTracks / Traccar Client) */}

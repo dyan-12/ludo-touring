@@ -1,7 +1,7 @@
-import { eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { users } from "@/db/schema";
+import { tourParticipants, tours, users } from "@/db/schema";
 import { setSessionCookie, signSessionToken, verifyPassword } from "@/lib/auth";
 import { cleanText, getPhoneVariants } from "@/lib/validators";
 
@@ -60,6 +60,31 @@ export async function POST(req: Request) {
       role: user.role,
     });
     setSessionCookie(token);
+
+    const now = new Date();
+    await db
+      .update(users)
+      .set({ last_seen_at: now })
+      .where(eq(users.id, user.id));
+
+    const activeTours = await db
+      .select({ id: tours.id })
+      .from(tours)
+      .where(or(eq(tours.status, "ongoing"), eq(tours.status, "upcoming")));
+    if (activeTours.length > 0) {
+      await db
+        .update(tourParticipants)
+        .set({ updated_at: now })
+        .where(
+          and(
+            eq(tourParticipants.user_id, user.id),
+            inArray(
+              tourParticipants.tour_id,
+              activeTours.map((t) => t.id)
+            )
+          )
+        );
+    }
 
     return NextResponse.json({
       user: {

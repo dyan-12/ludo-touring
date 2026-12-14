@@ -8,7 +8,6 @@ import {
   LogIn,
   LogOut,
   Menu,
-  Navigation,
   Radio,
   Shield,
   ShieldAlert,
@@ -63,9 +62,12 @@ export function Navbar() {
               href="/"
               className="flex items-center gap-2.5 transition hover:opacity-90"
             >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-orange-500/40 bg-gradient-to-br from-orange-500/20 to-red-600/20 text-orange-400 shadow-glow">
-                <Navigation className="h-4.5 w-4.5" />
-              </span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/icons/icon-192.png"
+                alt="Ludo Touring"
+                className="h-9 w-9 shrink-0 rounded-xl border border-zinc-700/80 object-cover shadow-glow"
+              />
               <div className="leading-tight">
                 <span className="block text-sm font-extrabold tracking-tight text-white sm:text-base">
                   LUDO <span className="text-orange-500">TOURING</span>

@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Crosshair } from "lucide-react";
+import { ArrowLeft, Crosshair, Maximize2 } from "lucide-react";
 import {
   ARRIVAL_RADIUS_METERS,
   calculateDistanceMeters,
@@ -121,6 +121,8 @@ export default function RadarMap({
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const hasFittedRef = useRef<boolean>(false);
   const lastRouteKeyRef = useRef<string>("");
+
+  const [isFullScreen, setIsFullScreen] = useState(false);
 
   const pickModeRef = useRef<boolean>(false);
   const onPickRef = useRef<((lat: number, lng: number) => void) | undefined>(
@@ -398,6 +400,18 @@ export default function RadarMap({
     };
   }, [originCoords, hasDestinationCoords, destination]);
 
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.body.style.overflow = isFullScreen ? "hidden" : "";
+    const timer = setTimeout(() => {
+      mapRef.current?.invalidateSize();
+    }, 60);
+    return () => {
+      clearTimeout(timer);
+      document.body.style.overflow = "";
+    };
+  }, [isFullScreen]);
+
   const handleFitAll = () => {
     const map = mapRef.current;
     if (!map) return;
@@ -416,36 +430,68 @@ export default function RadarMap({
 
   return (
     <div
-      className={`relative overflow-hidden rounded-2xl border bg-obsidian-950 ${
-        isRoadCaptain && pickDestinationMode
-          ? "border-orange-500 ring-2 ring-orange-500/40"
-          : "border-zinc-800"
-      }`}
+      className={
+        isFullScreen
+          ? "fixed inset-0 z-[9999] bg-obsidian-950"
+          : `relative overflow-hidden rounded-2xl border bg-obsidian-950 ${
+              isRoadCaptain && pickDestinationMode
+                ? "border-orange-500 ring-2 ring-orange-500/40"
+                : "border-zinc-800"
+            }`
+      }
     >
       <div
         ref={containerRef}
-        className={`h-[360px] w-full sm:h-[440px] ${
-          isRoadCaptain && pickDestinationMode ? "cursor-crosshair" : ""
-        }`}
+        className={`${
+          isFullScreen ? "h-full w-full" : "h-[360px] w-full sm:h-[440px]"
+        } ${isRoadCaptain && pickDestinationMode ? "cursor-crosshair" : ""}`}
         aria-label="Peta Live Radar Rombongan"
       />
 
+      {isFullScreen && (
+        <button
+          type="button"
+          onClick={() => setIsFullScreen(false)}
+          className="absolute left-3 top-3 z-[410] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-3.5 py-2 text-xs font-bold text-white shadow-xl backdrop-blur transition hover:border-orange-500/60 hover:text-orange-300"
+        >
+          <ArrowLeft className="h-4 w-4 text-orange-400" />
+          Kembali
+        </button>
+      )}
+
       {isRoadCaptain && pickDestinationMode && (
-        <div className="pointer-events-none absolute left-3 top-3 z-[400] rounded-xl border border-orange-500/60 bg-orange-600/95 px-3 py-1.5 text-xs font-bold text-white shadow-lg">
+        <div
+          className={`pointer-events-none absolute z-[400] rounded-xl border border-orange-500/60 bg-orange-600/95 px-3 py-1.5 text-xs font-bold text-white shadow-lg ${
+            isFullScreen ? "left-3 top-14" : "left-3 top-3"
+          }`}
+        >
           Ketuk titik lokasi tujuan akhir di peta
         </div>
       )}
 
-      {(locatedParticipants.length > 0 || hasDestinationCoords) && (
-        <button
-          type="button"
-          onClick={handleFitAll}
-          className="absolute right-3 top-3 z-[400] flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-3 py-1.5 text-xs font-semibold text-zinc-100 shadow-lg backdrop-blur transition hover:border-orange-500/60 hover:text-orange-300"
-        >
-          <Crosshair className="h-3.5 w-3.5 text-orange-400" />
-          Fokus Rombongan
-        </button>
-      )}
+      <div className="absolute right-3 top-3 z-[400] flex items-center gap-1.5">
+        {(locatedParticipants.length > 0 || hasDestinationCoords) && (
+          <button
+            type="button"
+            onClick={handleFitAll}
+            className="flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-3 py-1.5 text-xs font-semibold text-zinc-100 shadow-lg backdrop-blur transition hover:border-orange-500/60 hover:text-orange-300"
+          >
+            <Crosshair className="h-3.5 w-3.5 text-orange-400" />
+            Fokus Rombongan
+          </button>
+        )}
+
+        {!isFullScreen && (
+          <button
+            type="button"
+            onClick={() => setIsFullScreen(true)}
+            className="flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-3 py-1.5 text-xs font-semibold text-zinc-100 shadow-lg backdrop-blur transition hover:border-sky-500/60 hover:text-sky-300"
+          >
+            <Maximize2 className="h-3.5 w-3.5 text-sky-400" />
+            Fokus Map
+          </button>
+        )}
+      </div>
 
       {locatedParticipants.length === 0 && !hasDestinationCoords && (
         <div className="pointer-events-none absolute inset-0 z-[350] flex items-center justify-center bg-obsidian-950/60 p-4 text-center backdrop-blur-[1px]">

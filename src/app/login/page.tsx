@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, KeyRound, LogIn, Navigation } from "lucide-react";
+import { Eye, EyeOff, KeyRound, LogIn } from "lucide-react";
 import { useApp } from "@/components/ToastProvider";
 import { clearAllCache } from "@/lib/cache";
 
@@ -48,9 +48,12 @@ export default function LoginPage() {
     <div className="mx-auto mt-4 max-w-md sm:mt-10">
       <div className="rounded-3xl border border-zinc-800 bg-obsidian-900 p-6 shadow-2xl sm:p-8">
         <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-orange-500/40 bg-orange-500/15 text-orange-400">
-            <Navigation className="h-5 w-5" />
-          </span>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/icons/icon-192.png"
+            alt="Ludo Touring"
+            className="h-11 w-11 shrink-0 rounded-2xl border border-zinc-700/80 object-cover"
+          />
           <div>
             <h1 className="text-xl font-extrabold text-white">
               Masuk Ludo Touring
