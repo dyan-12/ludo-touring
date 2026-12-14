@@ -1,6 +1,7 @@
 package id.ludotouring.app;
 
 import android.Manifest;
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -14,11 +15,13 @@ import android.content.pm.ServiceInfo;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
@@ -36,16 +39,20 @@ import java.util.concurrent.TimeUnit;
 public class NativeRadarService extends Service {
     public static final String ACTION_START = "id.ludotouring.app.NATIVE_RADAR_START";
     public static final String ACTION_STOP = "id.ludotouring.app.NATIVE_RADAR_STOP";
+    public static final String ACTION_ALARM_PING = "id.ludotouring.app.NATIVE_RADAR_ALARM_PING";
     public static final String PREFS_NAME = "ludo_native_radar";
 
     private static final String CHANNEL_ID = "ludo_native_radar_channel";
     private static final int NOTIFICATION_ID = 7721;
+    private static final int ALARM_REQUEST_CODE = 7722;
+    private static final long ALARM_INTERVAL_MS = 45_000L;
     private static final String DEFAULT_SERVER_URL = "https://ludo-touring.vercel.app";
 
     public static volatile boolean isRunning = false;
 
     private LocationManager locationManager;
     private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
     private ScheduledExecutorService scheduler;
     private boolean listenerRegistered = false;
 
@@ -101,12 +108,15 @@ public class NativeRadarService extends Service {
                     .putBoolean("enabled", false)
                     .putBoolean("stopped_manually", true)
                     .apply();
+            cancelDozeWakeAlarm();
             stopSelfCleanly();
             return START_NOT_STICKY;
         }
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        if (intent != null) {
+        boolean isAlarmPing = intent != null && ACTION_ALARM_PING.equals(intent.getAction());
+
+        if (intent != null && !isAlarmPing) {
             String extraToken = intent.getStringExtra("tracking_token");
             String extraUrl = intent.getStringExtra("server_url");
             if (extraToken != null && !extraToken.trim().isEmpty()) {
@@ -122,12 +132,17 @@ public class NativeRadarService extends Service {
                     .putBoolean("stopped_manually", false)
                     .apply();
         } else {
-            if (!prefs.getBoolean("enabled", false)) {
+            if (!prefs.getBoolean("enabled", false) || prefs.getBoolean("stopped_manually", false)) {
+                cancelDozeWakeAlarm();
                 stopSelfCleanly();
                 return START_NOT_STICKY;
             }
-            trackingToken = prefs.getString("tracking_token", "");
-            serverUrl = prefs.getString("server_url", DEFAULT_SERVER_URL);
+            if (trackingToken == null || trackingToken.isEmpty()) {
+                trackingToken = prefs.getString("tracking_token", "");
+            }
+            if (serverUrl == null || serverUrl.isEmpty()) {
+                serverUrl = prefs.getString("server_url", DEFAULT_SERVER_URL);
+            }
         }
 
         if (Double.isNaN(lastLat) || Double.isNaN(lastLng)) {
@@ -143,16 +158,37 @@ public class NativeRadarService extends Service {
         }
 
         if (!promoteForeground()) {
+            cancelDozeWakeAlarm();
             stopSelfCleanly();
             return START_NOT_STICKY;
         }
 
         isRunning = true;
-        acquireWakeLock();
+        acquireLocks();
         registerLocationUpdates();
         startHeartbeatLoop();
+        scheduleDozeWakeAlarm();
+
+        if (isAlarmPing && scheduler != null && !scheduler.isShutdown()) {
+            scheduler.execute(new Runnable() {
+                @Override
+                public void run() {
+                    seedLastKnownLocation();
+                    sendNativeHeartbeat();
+                }
+            });
+        }
 
         return START_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (prefs.getBoolean("enabled", false) && !prefs.getBoolean("stopped_manually", false)) {
+            scheduleDozeWakeAlarm();
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     private boolean promoteForeground() {
@@ -227,7 +263,7 @@ public class NativeRadarService extends Service {
         return builder.build();
     }
 
-    private void acquireWakeLock() {
+    private void acquireLocks() {
         try {
             if (wakeLock == null) {
                 PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -242,6 +278,72 @@ public class NativeRadarService extends Service {
             if (wakeLock != null && !wakeLock.isHeld()) {
                 wakeLock.acquire();
             }
+        } catch (Exception ignored) {
+        }
+
+        try {
+            if (wifiLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                            ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                            : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                    wifiLock = wm.createWifiLock(mode, "LudoTouring::NativeRadarWifiLock");
+                    wifiLock.setReferenceCounted(false);
+                }
+            }
+            if (wifiLock != null && !wifiLock.isHeld()) {
+                wifiLock.acquire();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void releaseLocks() {
+        if (wakeLock != null && wakeLock.isHeld()) {
+            try {
+                wakeLock.release();
+            } catch (Exception ignored) {
+            }
+        }
+        if (wifiLock != null && wifiLock.isHeld()) {
+            try {
+                wifiLock.release();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private PendingIntent buildAlarmPendingIntent() {
+        Intent alarmIntent = new Intent(this, NativeRadarService.class);
+        alarmIntent.setAction(ACTION_ALARM_PING);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return PendingIntent.getForegroundService(this, ALARM_REQUEST_CODE, alarmIntent, flags);
+        }
+        return PendingIntent.getService(this, ALARM_REQUEST_CODE, alarmIntent, flags);
+    }
+
+    private void scheduleDozeWakeAlarm() {
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            PendingIntent pi = buildAlarmPendingIntent();
+            long triggerAt = SystemClock.elapsedRealtime() + ALARM_INTERVAL_MS;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            } else {
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void cancelDozeWakeAlarm() {
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            am.cancel(buildAlarmPendingIntent());
         } catch (Exception ignored) {
         }
     }
@@ -380,12 +482,7 @@ public class NativeRadarService extends Service {
             }
             listenerRegistered = false;
         }
-        if (wakeLock != null && wakeLock.isHeld()) {
-            try {
-                wakeLock.release();
-            } catch (Exception ignored) {
-            }
-        }
+        releaseLocks();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE);
         } else {
@@ -408,12 +505,7 @@ public class NativeRadarService extends Service {
             }
             listenerRegistered = false;
         }
-        if (wakeLock != null && wakeLock.isHeld()) {
-            try {
-                wakeLock.release();
-            } catch (Exception ignored) {
-            }
-        }
+        releaseLocks();
         super.onDestroy();
     }
 

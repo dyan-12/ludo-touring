@@ -459,6 +459,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             if (st.stoppedManually) {
               setRadarAlwaysOn(false);
               setRadarGpsState("Radar Diakhiri");
+              return;
+            }
+            if (st.fineLocation && !st.serviceRunning && radarAlwaysOn && user.tracking_token) {
+              await nativeRadar.startTracking({
+                trackingToken: user.tracking_token,
+                serverUrl: window.location.origin,
+              });
+              setRadarGpsState("Background APK (Native)");
             }
           });
         }
