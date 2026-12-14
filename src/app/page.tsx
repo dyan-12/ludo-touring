@@ -13,7 +13,12 @@ import {
 import { CreateTourModal } from "@/components/CreateTourModal";
 import { useApp } from "@/components/ToastProvider";
 import { TourCard, type TourListItem } from "@/components/TourCard";
-import { getCached, invalidateCacheByPrefix, setCached } from "@/lib/cache";
+import {
+  getCachedEntry,
+  invalidateCacheByPrefix,
+  prefetchCachedJson,
+  setCached,
+} from "@/lib/cache";
 
 interface ToursResponse {
   tours: TourListItem[];
@@ -58,18 +63,21 @@ export default function HomePage() {
       const statusVal = opts?.status ?? statusFilter;
       const pageVal = opts?.p ?? page;
       const cacheKey = `tours:${user?.id ?? "guest"}:${statusVal}:${qVal}:${pageVal}`;
+      const cached = !opts?.force
+        ? getCachedEntry<ToursResponse>(cacheKey, 30 * 1000)
+        : null;
 
-      if (!opts?.force) {
-        const cached = getCached<ToursResponse>(cacheKey);
-        if (cached) {
-          setData(cached);
-          setLoading(false);
-          setErrorMsg(null);
+      if (cached) {
+        setData(cached.value);
+        setLoading(false);
+        setErrorMsg(null);
+        if (cached.fresh) {
           return;
         }
+      } else {
+        setLoading(true);
       }
 
-      setLoading(true);
       setErrorMsg(null);
       try {
         const params = new URLSearchParams({
@@ -84,13 +92,17 @@ export default function HomePage() {
         });
         const json = await res.json();
         if (!res.ok) {
-          setErrorMsg(json?.error ?? "Gagal memuat jadwal touring.");
+          if (!cached) {
+            setErrorMsg(json?.error ?? "Gagal memuat jadwal touring.");
+          }
           return;
         }
         setCached(cacheKey, json as ToursResponse);
         setData(json as ToursResponse);
       } catch {
-        setErrorMsg("Tidak dapat terhubung ke server. Periksa koneksi Anda.");
+        if (!cached) {
+          setErrorMsg("Tidak dapat terhubung ke server. Periksa koneksi Anda.");
+        }
       } finally {
         setLoading(false);
       }
@@ -101,6 +113,13 @@ export default function HomePage() {
   useEffect(() => {
     void loadTours();
   }, [loadTours]);
+
+  useEffect(() => {
+    const firstTour = data?.tours?.[0];
+    if (firstTour && (firstTour.is_joined || user?.role === "admin")) {
+      prefetchCachedJson(`tour:${firstTour.id}`, `/api/tours/${firstTour.id}`);
+    }
+  }, [data?.tours, user?.role]);
 
   const handleSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();

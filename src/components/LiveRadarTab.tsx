@@ -19,7 +19,6 @@ import {
   Radio,
   RefreshCw,
   ShieldAlert,
-  Smartphone,
   X,
 } from "lucide-react";
 import { SOS_PRESETS, formatRelativeTime } from "@/lib/constants";
@@ -88,7 +87,7 @@ export function LiveRadarTab({
   onParticipantsSynced,
   onTourTargetUpdated,
 }: LiveRadarTabProps) {
-  const { showToast, confirmAction, wakeLockActive, toggleWakeLock } = useApp();
+  const { showToast, confirmAction } = useApp();
   const [radarActive, setRadarActive] = useState<boolean>(true);
   const [gpsStatus, setGpsStatus] = useState<string>("Menunggu izin GPS...");
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
@@ -671,18 +670,6 @@ export function LiveRadarTab({
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
               Perbarui
-            </button>
-            <button
-              type="button"
-              onClick={() => void toggleWakeLock()}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-                wakeLockActive
-                  ? "border-orange-500/60 bg-orange-500/15 text-orange-300"
-                  : "border-zinc-700 bg-obsidian-800 text-zinc-200 hover:bg-zinc-700"
-              }`}
-            >
-              <Smartphone className="h-3.5 w-3.5" />
-              {wakeLockActive ? "Layar Terjaga" : "Jaga Layar Nyala"}
             </button>
           </div>
         </div>

@@ -27,7 +27,7 @@ import {
   type ParticipantItem,
 } from "@/components/ParticipantsTab";
 import { useApp } from "@/components/ToastProvider";
-import { getCached, invalidateCacheByPrefix, setCached } from "@/lib/cache";
+import { getCachedEntry, invalidateCacheByPrefix, setCached } from "@/lib/cache";
 import {
   STATUS_META,
   TOUR_STATUSES,
@@ -100,18 +100,19 @@ export default function TourDetailPage() {
       }
 
       const cacheKey = `tour:${tourId}`;
-      if (!force) {
-        const cached = getCached<TourDetailData>(cacheKey, 20 * 1000);
-        if (cached) {
-          setDetail(cached);
-          setLockedGate(null);
-          setLoading(false);
-          setErrorMsg(null);
+      const cached = !force ? getCachedEntry<TourDetailData>(cacheKey, 15 * 1000) : null;
+      if (cached) {
+        setDetail(cached.value);
+        setLockedGate(null);
+        setLoading(false);
+        setErrorMsg(null);
+        if (cached.fresh) {
           return;
         }
+      } else {
+        setLoading(true);
       }
 
-      setLoading(true);
       setErrorMsg(null);
       try {
         const res = await fetch(`/api/tours/${tourId}`, { cache: "no-store" });
@@ -126,14 +127,18 @@ export default function TourDetailPage() {
           return;
         }
         if (!res.ok) {
-          setErrorMsg(json?.error ?? "Gagal memuat detail touring.");
+          if (!cached) {
+            setErrorMsg(json?.error ?? "Gagal memuat detail touring.");
+          }
           return;
         }
         setLockedGate(null);
         setCached(cacheKey, json as TourDetailData);
         setDetail(json as TourDetailData);
       } catch {
-        setErrorMsg("Koneksi gagal saat memuat detail touring.");
+        if (!cached) {
+          setErrorMsg("Koneksi gagal saat memuat detail touring.");
+        }
       } finally {
         setLoading(false);
       }
@@ -456,6 +461,7 @@ export default function TourDetailPage() {
       <div className="mx-auto max-w-xl space-y-5">
         <Link
           href="/"
+          prefetch={true}
           className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-obsidian-900 px-3 py-2 text-xs font-semibold text-zinc-300 transition hover:border-orange-500/40 hover:text-white"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -573,6 +579,7 @@ export default function TourDetailPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
           href="/"
+          prefetch={true}
           className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-obsidian-900 px-3 py-2 text-xs font-semibold text-zinc-300 transition hover:border-orange-500/40 hover:text-white"
         >
           <ArrowLeft className="h-4 w-4" />

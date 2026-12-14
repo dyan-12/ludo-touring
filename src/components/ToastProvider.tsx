@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -88,8 +89,10 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 const RADAR_STORAGE_KEY = "ludo_radar_always_on";
+const USER_CACHE_KEY = "ludo_auth_user_v1";
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -172,6 +175,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch("/api/auth/me", { cache: "no-store" });
       if (!res.ok) {
         setUser(null);
+        if (typeof window !== "undefined") {
+          try {
+            window.sessionStorage.removeItem(USER_CACHE_KEY);
+          } catch {
+            // Abaikan
+          }
+        }
         return null;
       }
       const data = await res.json();
@@ -179,7 +189,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setUser(nextUser);
       return nextUser;
     } catch {
-      setUser(null);
       return null;
     } finally {
       setAuthLoading(false);
@@ -195,6 +204,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       await fetch("/api/auth/logout", { method: "POST" });
       clearAllCache();
+      if (typeof window !== "undefined") {
+        try {
+          window.sessionStorage.removeItem(USER_CACHE_KEY);
+        } catch {
+          // Abaikan
+        }
+      }
       setUser(null);
       showToast("Berhasil keluar dari akun.", "info");
     } catch {
@@ -334,13 +350,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (saved === "0") {
           setRadarAlwaysOnState(false);
         }
+        const cachedUserRaw = window.sessionStorage.getItem(USER_CACHE_KEY);
+        if (cachedUserRaw) {
+          const cachedUser = JSON.parse(cachedUserRaw) as AuthUser;
+          if (cachedUser && cachedUser.id) {
+            setUser(cachedUser);
+            setAuthLoading(false);
+          }
+        }
       } catch {
         // Abaikan jika storage dibatasi
       }
     }
+    router.prefetch("/");
+    router.prefetch("/profile");
     void refreshUser();
     void checkApkVersion();
-  }, [refreshUser, checkApkVersion]);
+  }, [refreshUser, checkApkVersion, router]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      if (user) {
+        window.sessionStorage.setItem(USER_CACHE_KEY, JSON.stringify(user));
+        if (user.role === "admin") {
+          router.prefetch("/admin");
+        }
+      }
+    } catch {
+      // Abaikan
+    }
+  }, [user, router]);
 
   // Registrasi Service Worker PWA (hanya di browser biasa, tidak perlu di WebView APK)
   useEffect(() => {

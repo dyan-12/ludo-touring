@@ -32,10 +32,9 @@ body {
   filter: saturate(1.12) contrast(1.06);
 }
 
-/* Transparansi ringan pada card agar tema LudoTour tetap terlihat elegan */
+/* Transparansi ringan pada card agar tema LudoTour tetap terlihat tanpa beban blur GPU */
 .bg-obsidian-900 {
-  background-color: rgba(17, 17, 21, 0.84) !important;
-  backdrop-filter: blur(8px);
+  background-color: rgba(17, 17, 21, 0.88) !important;
 }
 
 /* Responsif instan di HP & desktop tanpa 300ms tap delay */
@@ -49,11 +48,8 @@ textarea,
   -webkit-tap-highlight-color: transparent;
 }
 
-button:active:not(:disabled),
-a:active,
-[role="button"]:active {
-  transform: scale(0.97);
-  transition: transform 60ms ease;
+button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 /* Custom scrollbar halus untuk Dark Mode */

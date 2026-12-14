@@ -17,7 +17,7 @@ import {
   Users,
 } from "lucide-react";
 import { useApp } from "@/components/ToastProvider";
-import { invalidateCacheByPrefix } from "@/lib/cache";
+import { getCachedEntry, invalidateCacheByPrefix, setCached } from "@/lib/cache";
 import { isCapacitorAndroid } from "@/lib/capacitorRadar";
 import { formatRelativeTime } from "@/lib/constants";
 
@@ -150,10 +150,21 @@ export default function ProfilePage() {
   }, [user]);
 
   useEffect(() => {
+    const cacheKey = "members:directory";
+    const cached = getCachedEntry<
+      Array<{ id: number; name: string; motor_type: string; plate_number?: string | null }>
+    >(cacheKey, 60 * 1000);
+    if (cached) {
+      setDirectoryMembers(cached.value);
+      if (cached.fresh) return;
+    }
     fetch("/api/members/directory", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (Array.isArray(d?.members)) setDirectoryMembers(d.members);
+        if (Array.isArray(d?.members)) {
+          setDirectoryMembers(d.members);
+          setCached(cacheKey, d.members);
+        }
       })
       .catch(() => undefined);
   }, []);
@@ -357,9 +368,6 @@ export default function ProfilePage() {
               <Users className="h-3.5 w-3.5 text-sky-400" />
               Boncengan / Pasangan Default
             </label>
-            <p className="text-[11px] text-zinc-400">
-              Jika memilih member terdaftar, lingkaran Live Radar otomatis bergabung &amp; tetap aktif selama salah satu pasangan online.
-            </p>
             <div className="grid grid-cols-3 gap-1.5">
               {[
                 { key: "solo", label: "Sendiri" },
@@ -444,12 +452,6 @@ export default function ProfilePage() {
             Radar Lokasi Selalu Aktif
           </h2>
         </div>
-
-        <p className="mt-2 text-xs leading-relaxed text-zinc-400">
-          Selama aplikasi/tab ini terbuka di HP Anda, koordinat GPS otomatis
-          dikirim ke semua jadwal touring aktif yang Anda ikuti walaupun Anda
-          berpindah ke halaman lain.
-        </p>
 
         <div className="mt-4 space-y-2.5">
           <div className="flex items-center justify-between rounded-2xl border border-zinc-800 bg-obsidian-950 p-3.5">

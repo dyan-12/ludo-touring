@@ -20,7 +20,7 @@ import {
 import { CreateTourModal } from "@/components/CreateTourModal";
 import { useApp } from "@/components/ToastProvider";
 import type { TourListItem } from "@/components/TourCard";
-import { invalidateCacheByPrefix } from "@/lib/cache";
+import { getCachedEntry, invalidateCacheByPrefix, setCached } from "@/lib/cache";
 import {
   STATUS_META,
   TOUR_STATUSES,
@@ -120,7 +120,16 @@ export default function AdminDashboardPage() {
   const [savingEdit, setSavingEdit] = useState(false);
 
   const loadOverview = useCallback(async (q = "", silent = false) => {
-    if (!silent) setLoading(true);
+    const cacheKey = `admin:overview:${q.trim()}`;
+    const cached = !silent ? getCachedEntry<AdminOverviewData>(cacheKey, 25 * 1000) : null;
+    if (cached) {
+      setData(cached.value);
+      setLoading(false);
+      if (cached.fresh) return;
+    } else if (!silent) {
+      setLoading(true);
+    }
+
     try {
       const params = new URLSearchParams();
       if (q.trim()) params.set("q", q.trim());
@@ -129,12 +138,13 @@ export default function AdminDashboardPage() {
       });
       const json = await res.json();
       if (!res.ok) {
-        if (!silent) showToast(json?.error ?? "Gagal memuat dashboard admin.", "error");
+        if (!silent && !cached) showToast(json?.error ?? "Gagal memuat dashboard admin.", "error");
         return;
       }
+      setCached(cacheKey, json as AdminOverviewData);
       setData(json as AdminOverviewData);
     } catch {
-      if (!silent) showToast("Koneksi gagal saat memuat data admin.", "error");
+      if (!silent && !cached) showToast("Koneksi gagal saat memuat data admin.", "error");
     } finally {
       if (!silent) setLoading(false);
     }

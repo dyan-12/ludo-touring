@@ -55,7 +55,7 @@ export function Navbar() {
   return (
     <>
       {/* Top Navbar (Desktop & Mobile) */}
-      <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-obsidian-950/90 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-obsidian-950/95">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:px-6">
           <div className="flex items-center gap-2.5">
             <Link
@@ -110,6 +110,7 @@ export function Navbar() {
 
             <Link
               href="/"
+              prefetch={true}
               className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium transition ${
                 isHome
                   ? "bg-orange-500/15 text-orange-400"
@@ -123,6 +124,7 @@ export function Navbar() {
             {userIsAdmin && (
               <Link
                 href="/admin"
+                prefetch={true}
                 className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold transition ${
                   isAdmin
                     ? "bg-amber-500/20 text-amber-300"
@@ -138,6 +140,7 @@ export function Navbar() {
               <>
                 <Link
                   href="/profile"
+                  prefetch={true}
                   className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium transition ${
                     isProfile
                       ? "bg-orange-500/15 text-orange-400"
@@ -320,8 +323,7 @@ export function Navbar() {
               </div>
               <p className="mt-1 leading-relaxed">
                 Selama tab/aplikasi dibuka, posisi Anda otomatis terkirim ke peta
-                rombongan. Aktifkan mode Jaga Layar Nyala di halaman Profil saat
-                touring.
+                rombongan.
               </p>
             </div>
           </div>
@@ -331,11 +333,12 @@ export function Navbar() {
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Navigasi Utama Mobile"
-        className="fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800/90 bg-obsidian-950/95 backdrop-blur-md md:hidden"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-zinc-800/90 bg-obsidian-950/95 md:hidden"
       >
         <div className={`grid ${userIsAdmin ? "grid-cols-4" : "grid-cols-3"}`}>
           <Link
             href="/"
+            prefetch={true}
             className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition ${
               isHome ? "text-orange-400" : "text-zinc-400 hover:text-zinc-200"
             }`}
@@ -347,6 +350,7 @@ export function Navbar() {
           {userIsAdmin && (
             <Link
               href="/admin"
+              prefetch={true}
               className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition ${
                 isAdmin ? "text-amber-300" : "text-zinc-400 hover:text-amber-200"
               }`}
@@ -358,6 +362,7 @@ export function Navbar() {
 
           <Link
             href={user ? "/profile" : "/login"}
+            prefetch={true}
             className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition ${
               isProfile || pathname === "/login"
                 ? "text-orange-400"

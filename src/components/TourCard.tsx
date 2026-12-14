@@ -20,6 +20,7 @@ import {
   type TourRole,
   type TourStatus,
 } from "@/lib/constants";
+import { prefetchCachedJson } from "@/lib/cache";
 
 export interface TourListItem {
   id: number;
@@ -62,9 +63,18 @@ export function TourCard({
   const isPending = tour.my_approval_status === "pending";
   const isRejected = tour.my_approval_status === "rejected";
   const canOpenDetail = tour.is_joined || isAdmin;
+  const handleWarmTour = () => {
+    if (canOpenDetail) {
+      prefetchCachedJson(`tour:${tour.id}`, `/api/tours/${tour.id}`);
+    }
+  };
 
   return (
-    <article className="group flex flex-col justify-between rounded-2xl border border-zinc-800/90 bg-obsidian-900 p-4 transition-all duration-200 hover:border-orange-500/40 hover:bg-obsidian-850 sm:p-5">
+    <article
+      onMouseEnter={handleWarmTour}
+      onTouchStart={handleWarmTour}
+      className="group flex flex-col justify-between rounded-2xl border border-zinc-800/90 bg-obsidian-900 p-4 transition-colors duration-150 hover:border-orange-500/40 hover:bg-obsidian-850 sm:p-5"
+    >
       <div>
         {/* Header Badges */}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -100,7 +110,7 @@ export function TourCard({
         </div>
 
         {/* Title */}
-        <Link href={`/tours/${tour.id}`} className="mt-3 block">
+        <Link href={`/tours/${tour.id}`} prefetch={true} className="mt-3 block">
           <h3 className="text-base font-bold leading-snug text-zinc-100 transition group-hover:text-orange-400 sm:text-lg">
             {tour.title}
           </h3>
@@ -173,6 +183,7 @@ export function TourCard({
           {canOpenDetail ? (
             <Link
               href={`/tours/${tour.id}`}
+              prefetch={true}
               className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-obsidian-800 px-3 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700 sm:text-sm"
             >
               <span>Buka Radar &amp; Detail</span>
@@ -181,6 +192,7 @@ export function TourCard({
           ) : (
             <Link
               href={`/tours/${tour.id}`}
+              prefetch={true}
               className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-obsidian-950 px-3 py-2 text-xs font-medium text-zinc-400 transition hover:text-zinc-200"
             >
               <Lock className="h-3.5 w-3.5" />
