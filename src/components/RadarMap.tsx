@@ -10,6 +10,7 @@ import {
   calculateDistanceMeters,
   formatRelativeTime,
 } from "@/lib/constants";
+import { normalizeWhatsAppTarget } from "@/lib/validators";
 import type { ParticipantItem } from "./ParticipantsTab";
 
 export interface DestinationInfo {
@@ -463,7 +464,16 @@ function LeafletMapCanvas({
               node.partner ? node.partner.name : node.customPartnerName
             )}
             </div>`
-          : "";
+          : `<div style="margin-top:4px;padding:4px 7px;border-radius:6px;background:rgba(39,39,42,0.85);border:1px solid rgba(82,82,91,0.6);color:#D4D4D8;font-size:11px;font-weight:600;">
+              Sendiri
+            </div>`;
+
+      const waTarget = normalizeWhatsAppTarget(node.primary.phone ?? "");
+      const waLinkHtml = waTarget
+        ? `<a href="https://wa.me/${waTarget}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px;margin-right:10px;font-size:11px;color:#4ADE80;font-weight:600;text-decoration:none;">Chat WA (${escapeHtml(
+            node.primary.phone
+          )})</a>`
+        : "";
 
       const popupHtml = `
         <div style="min-width:205px;font-family:system-ui,sans-serif;">
@@ -483,9 +493,12 @@ function LeafletMapCanvas({
             formatRelativeTime(node.updatedAt)
           )}</div>
           ${sosBadge}
-          <a href="https://www.google.com/maps?q=${node.lat},${
+          <div style="display:flex;flex-wrap:wrap;align-items:center;">
+            ${waLinkHtml}
+            <a href="https://www.google.com/maps?q=${node.lat},${
         node.lng
       }" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px;font-size:11px;color:#FB923C;font-weight:600;text-decoration:none;">Buka di Google Maps &rarr;</a>
+          </div>
         </div>
       `;
 

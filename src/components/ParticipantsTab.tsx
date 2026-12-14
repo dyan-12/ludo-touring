@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Bike, Check, Crown, Phone, ShieldAlert, UserCheck, UserCog, Users, X } from "lucide-react";
+import { Bike, Check, Crown, MessageCircle, ShieldAlert, UserCheck, UserCog, Users, X } from "lucide-react";
 import {
   ARRIVAL_RADIUS_METERS,
   ROLE_META,
@@ -10,6 +10,7 @@ import {
   formatRelativeTime,
   type TourRole,
 } from "@/lib/constants";
+import { normalizeWhatsAppTarget } from "@/lib/validators";
 import { useApp } from "./ToastProvider";
 
 export interface ParticipantItem {
@@ -262,7 +263,19 @@ export function ParticipantsTab({
                 <div>
                   <p className="text-sm font-bold text-white">{req.name}</p>
                   <p className="text-xs text-zinc-400">
-                    {req.motor_type} • {req.phone}
+                    {req.motor_type} •{" "}
+                    <a
+                      href={
+                        normalizeWhatsAppTarget(req.phone)
+                          ? `https://wa.me/${normalizeWhatsAppTarget(req.phone)}`
+                          : `tel:${req.phone}`
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-emerald-400 hover:underline"
+                    >
+                      {req.phone}
+                    </a>
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -327,6 +340,15 @@ export function ParticipantsTab({
             const isTandem =
               (p.tandem_mode === "member" || p.tandem_mode === "custom") &&
               Boolean(p.tandem_name);
+            const soloMotorLabel =
+              p.tandem_motor ||
+              (p.plate_number
+                ? `${p.motor_type} Plat ${p.plate_number}`
+                : p.motor_type);
+            const waTarget = normalizeWhatsAppTarget(p.phone);
+            const waHref = waTarget
+              ? `https://wa.me/${waTarget}`
+              : `tel:${p.phone}`;
             const canEditTandem = isMe || isCreator;
 
             return (
@@ -413,13 +435,21 @@ export function ParticipantsTab({
                   </span>
                 </div>
 
-                {isTandem && (
+                {isTandem ? (
                   <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-200">
                     <Users className="h-3.5 w-3.5 shrink-0 text-sky-400" />
                     <span className="truncate">
                       <strong>{p.name}</strong> boncengan dengan{" "}
                       <strong>{p.tandem_name}</strong>
                       {p.tandem_motor ? ` • Motor ${p.tandem_motor}` : ""}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-zinc-800 bg-obsidian-950/75 px-3 py-1.5 text-xs text-zinc-300">
+                    <Bike className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                    <span className="truncate">
+                      <strong>{p.name}</strong> <strong>Sendiri</strong>
+                      {soloMotorLabel ? ` • Motor ${soloMotorLabel}` : ""}
                     </span>
                   </div>
                 )}
@@ -434,10 +464,13 @@ export function ParticipantsTab({
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-3 text-xs">
                   <div className="flex items-center gap-3 text-zinc-400">
                     <a
-                      href={`tel:${p.phone}`}
-                      className="inline-flex items-center gap-1 text-zinc-300 transition hover:text-orange-400"
+                      href={waHref}
+                      target={waTarget ? "_blank" : undefined}
+                      rel={waTarget ? "noopener noreferrer" : undefined}
+                      title="Hubungi via WhatsApp"
+                      className="inline-flex items-center gap-1.5 font-medium text-emerald-400 transition hover:text-emerald-300 hover:underline"
                     >
-                      <Phone className="h-3.5 w-3.5" />
+                      <MessageCircle className="h-3.5 w-3.5" />
                       {p.phone}
                     </a>
                     <span>•</span>
@@ -461,7 +494,7 @@ export function ParticipantsTab({
                         }`}
                       >
                         <Bike className="h-3.5 w-3.5" />
-                        Boncengan
+                        {isTandem ? "Boncengan" : "Sendiri"}
                       </button>
                     )}
 
