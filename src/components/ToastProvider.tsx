@@ -115,6 +115,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     downloadUrl: string;
     releaseNotes: string;
     canSelfUpdate: boolean;
+    mandatory: boolean;
   } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [apkUpdateProgress, setApkUpdateProgress] = useState<number | null>(null);
@@ -198,8 +199,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           downloadUrl,
           releaseNotes: String(latest.releaseNotes ?? ""),
           canSelfUpdate,
+          mandatory: needsMandatory,
         });
-        if (canSelfUpdate && !autoUpdateTriggeredRef.current && downloadUrl) {
+        if (
+          needsMandatory &&
+          canSelfUpdate &&
+          !autoUpdateTriggeredRef.current &&
+          downloadUrl
+        ) {
           autoUpdateTriggeredRef.current = true;
           void runInAppUpdate(downloadUrl);
         }
@@ -1064,7 +1071,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           aria-modal="true"
           className="fixed inset-0 z-[99999] flex items-center justify-center bg-obsidian-950/95 p-5"
         >
-          <div className="w-full max-w-md rounded-3xl border border-orange-500/50 bg-obsidian-900 p-6 text-center shadow-2xl">
+          <div className="relative w-full max-w-md rounded-3xl border border-orange-500/50 bg-obsidian-900 p-6 text-center shadow-2xl">
+            {!apkUpdateRequired.mandatory && (
+              <button
+                type="button"
+                aria-label="Tutup pembaruan"
+                onClick={() => setApkUpdateRequired(null)}
+                className="absolute right-4 top-4 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/icons/icon-192.png"
@@ -1157,6 +1174,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 />
                 {checkingUpdate ? "Memeriksa..." : "Saya Sudah Update / Cek Ulang"}
               </button>
+              {!apkUpdateRequired.mandatory && (
+                <button
+                  type="button"
+                  onClick={() => setApkUpdateRequired(null)}
+                  className="flex w-full items-center justify-center rounded-xl border border-zinc-800 bg-obsidian-950 px-4 py-2.5 text-xs font-semibold text-zinc-300 transition hover:bg-zinc-800 hover:text-white"
+                >
+                  {apkUpdateState === "installing"
+                    ? "Masuk ke Aplikasi"
+                    : "Lewati / Masuk Aplikasi"}
+                </button>
+              )}
             </div>
           </div>
         </div>
