@@ -215,31 +215,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const nativeRadar = getNativeRadarPlugin();
-    if (!nativeRadar?.addListener) return;
+    if (!nativeRadar || typeof nativeRadar.addListener !== "function") return;
 
-    let listenerHandle: { remove: () => Promise<void> } | null = null;
-    void nativeRadar
-      .addListener("apkDownloadProgress", (ev) => {
-        if (typeof ev.progress === "number") {
+    let listenerHandle: { remove: () => Promise<void> | void } | null = null;
+    try {
+      const maybeHandle = nativeRadar.addListener("apkDownloadProgress", (ev) => {
+        if (typeof ev?.progress === "number") {
           setApkUpdateProgress(ev.progress);
         }
-        if (ev.status === "downloading") {
+        if (ev?.status === "downloading") {
           setApkUpdateState("downloading");
-        } else if (ev.status === "installing") {
+        } else if (ev?.status === "installing") {
           setApkUpdateState("installing");
           setApkUpdateProgress(100);
-        } else if (ev.status === "error") {
+        } else if (ev?.status === "error") {
           setApkUpdateState("error");
-          if (ev.message) setApkUpdateError(ev.message);
+          if (ev?.message) setApkUpdateError(ev.message);
         }
-      })
-      .then((handle) => {
-        listenerHandle = handle;
-      })
-      .catch(() => undefined);
+      });
+
+      void Promise.resolve(maybeHandle)
+        .then((handle) => {
+          listenerHandle = handle ?? null;
+        })
+        .catch(() => undefined);
+    } catch {
+      // Abaikan jika plugin belum mendukung addListener
+    }
 
     return () => {
-      void listenerHandle?.remove();
+      try {
+        void listenerHandle?.remove?.();
+      } catch {
+        // Abaikan
+      }
     };
   }, []);
 

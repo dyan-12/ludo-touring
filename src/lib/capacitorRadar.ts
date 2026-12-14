@@ -60,7 +60,9 @@ export interface NativeRadarPluginLike {
       status?: string;
       message?: string;
     }) => void
-  ) => Promise<{ remove: () => Promise<void> }>;
+  ) =>
+    | Promise<{ remove: () => Promise<void> | void }>
+    | { remove: () => Promise<void> | void };
 }
 
 interface CapacitorWindow extends Window {
