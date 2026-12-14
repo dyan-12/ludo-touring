@@ -117,6 +117,7 @@ export default function RadarMap({
 }: RadarMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const hasFittedRef = useRef<boolean>(false);
@@ -169,18 +170,33 @@ export default function RadarMap({
       center: DEFAULT_CENTER,
       zoom: 13,
       zoomControl: true,
+      attributionControl: false,
+      fadeAnimation: false,
     });
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap contributors",
-      maxZoom: 19,
-    }).addTo(map);
+    const tileLayer = L.tileLayer(
+      "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      {
+        maxZoom: 19,
+        keepBuffer: 4,
+        updateWhenIdle: false,
+      }
+    ).addTo(map);
+    tileLayerRef.current = tileLayer;
 
     const routeGroup = L.layerGroup().addTo(map);
     const layerGroup = L.layerGroup().addTo(map);
     mapRef.current = map;
     routeLayerRef.current = routeGroup;
     markersLayerRef.current = layerGroup;
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => {
+        map.invalidateSize({ animate: false });
+      });
+      resizeObserver.observe(containerRef.current);
+    }
 
     map.on("click", (ev: L.LeafletMouseEvent) => {
       if (!pickModeRef.current || !onPickRef.current) return;
@@ -190,8 +206,10 @@ export default function RadarMap({
     });
 
     return () => {
+      resizeObserver?.disconnect();
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
       markersLayerRef.current = null;
       routeLayerRef.current = null;
       hasFittedRef.current = false;
@@ -403,14 +421,48 @@ export default function RadarMap({
   useEffect(() => {
     if (typeof document === "undefined") return;
     document.body.style.overflow = isFullScreen ? "hidden" : "";
-    const timer = setTimeout(() => {
-      mapRef.current?.invalidateSize();
-    }, 60);
+
+    const syncMapSize = () => {
+      const map = mapRef.current;
+      if (!map) return;
+      map.invalidateSize({ animate: false });
+      tileLayerRef.current?.redraw();
+    };
+
+    const rafId = requestAnimationFrame(syncMapSize);
+    const t1 = setTimeout(syncMapSize, 100);
+    const t2 = setTimeout(() => {
+      syncMapSize();
+      if (isFullScreen && mapRef.current) {
+        const bounds: [number, number][] = locatedParticipants
+          .filter((p) => p.lat !== null && p.lng !== null)
+          .map((p) => [p.lat as number, p.lng as number]);
+        if (destination?.lat != null && destination?.lng != null) {
+          bounds.push([destination.lat, destination.lng]);
+        }
+        if (bounds.length === 1) {
+          mapRef.current.setView(bounds[0], 15);
+        } else if (bounds.length > 1) {
+          mapRef.current.fitBounds(bounds, { padding: [56, 56], maxZoom: 15 });
+        }
+      }
+    }, 260);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && isFullScreen) {
+        setIsFullScreen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+
     return () => {
-      clearTimeout(timer);
+      cancelAnimationFrame(rafId);
+      clearTimeout(t1);
+      clearTimeout(t2);
+      window.removeEventListener("keydown", onKeyDown);
       document.body.style.overflow = "";
     };
-  }, [isFullScreen]);
+  }, [isFullScreen, locatedParticipants, destination]);
 
   const handleFitAll = () => {
     const map = mapRef.current;
@@ -430,9 +482,21 @@ export default function RadarMap({
 
   return (
     <div
+      style={
+        isFullScreen
+          ? {
+              position: "fixed",
+              top: 0,
+              left: 0,
+              width: "100vw",
+              height: "100dvh",
+              zIndex: 9999,
+            }
+          : undefined
+      }
       className={
         isFullScreen
-          ? "fixed inset-0 z-[9999] bg-obsidian-950"
+          ? "bg-obsidian-950"
           : `relative overflow-hidden rounded-2xl border bg-obsidian-950 ${
               isRoadCaptain && pickDestinationMode
                 ? "border-orange-500 ring-2 ring-orange-500/40"
@@ -442,6 +506,11 @@ export default function RadarMap({
     >
       <div
         ref={containerRef}
+        style={
+          isFullScreen
+            ? { width: "100vw", height: "100dvh", backgroundColor: "#1b1d24" }
+            : { backgroundColor: "#1b1d24" }
+        }
         className={`${
           isFullScreen ? "h-full w-full" : "h-[360px] w-full sm:h-[440px]"
         } ${isRoadCaptain && pickDestinationMode ? "cursor-crosshair" : ""}`}
@@ -452,7 +521,7 @@ export default function RadarMap({
         <button
           type="button"
           onClick={() => setIsFullScreen(false)}
-          className="absolute left-3 top-3 z-[410] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-3.5 py-2 text-xs font-bold text-white shadow-xl backdrop-blur transition hover:border-orange-500/60 hover:text-orange-300"
+          className="absolute left-3 top-4 z-[1100] inline-flex items-center gap-1.5 rounded-xl border border-orange-500/50 bg-obsidian-900/95 px-3.5 py-2 text-xs font-bold text-white shadow-xl backdrop-blur transition hover:bg-orange-600"
         >
           <ArrowLeft className="h-4 w-4 text-orange-400" />
           Kembali
@@ -461,15 +530,19 @@ export default function RadarMap({
 
       {isRoadCaptain && pickDestinationMode && (
         <div
-          className={`pointer-events-none absolute z-[400] rounded-xl border border-orange-500/60 bg-orange-600/95 px-3 py-1.5 text-xs font-bold text-white shadow-lg ${
-            isFullScreen ? "left-3 top-14" : "left-3 top-3"
+          className={`pointer-events-none absolute z-[1100] rounded-xl border border-orange-500/60 bg-orange-600/95 px-3 py-1.5 text-xs font-bold text-white shadow-lg ${
+            isFullScreen ? "left-3 top-16" : "left-3 top-3"
           }`}
         >
           Ketuk titik lokasi tujuan akhir di peta
         </div>
       )}
 
-      <div className="absolute right-3 top-3 z-[400] flex items-center gap-1.5">
+      <div
+        className={`absolute right-3 z-[1100] flex items-center gap-1.5 ${
+          isFullScreen ? "top-4" : "top-3"
+        }`}
+      >
         {(locatedParticipants.length > 0 || hasDestinationCoords) && (
           <button
             type="button"

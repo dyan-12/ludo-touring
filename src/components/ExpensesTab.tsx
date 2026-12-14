@@ -1031,8 +1031,9 @@ export function ExpensesTab({
         </div>
       )}
 
-      {/* List Pengeluaran & Tagihan Masing-Masing Member + Tombol Share ke Masing-Masing Member */}
-      <div className="rounded-2xl border border-zinc-800 bg-obsidian-900 p-4">
+      {/* List Pengeluaran & Tagihan Masing-Masing Member (Tampil setelah ada pengeluaran/partisipasi) */}
+      {(expenses.length > 0 || contributions.length > 0) && (
+        <div className="rounded-2xl border border-zinc-800 bg-obsidian-900 p-4">
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-sm font-bold text-white">
             <UserCheck className="h-4 w-4 text-orange-400" />
@@ -1344,7 +1345,8 @@ export function ExpensesTab({
             );
           })}
         </div>
-      </div>
+        </div>
+      )}
 
       {/* Catatan Pengeluaran Pribadi Per Member (Kelola Admin & Bendahara + Share WA) */}
       <div className="rounded-2xl border border-violet-500/30 bg-obsidian-900 p-4">
