@@ -114,13 +114,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     latestVersionName: string;
     downloadUrl: string;
     releaseNotes: string;
+    canSelfUpdate: boolean;
   } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [apkUpdateProgress, setApkUpdateProgress] = useState<number | null>(null);
+  const [apkUpdateState, setApkUpdateState] = useState<
+    "idle" | "downloading" | "installing" | "needs_permission" | "error"
+  >("idle");
+  const [apkUpdateError, setApkUpdateError] = useState<string | null>(null);
 
   const lastSentAtRef = useRef<number>(0);
   const latestCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const apkPromptDismissedRef = useRef<boolean>(false);
+  const autoUpdateTriggeredRef = useRef<boolean>(false);
+
+  const runInAppUpdate = useCallback(async (downloadUrl: string) => {
+    const nativeRadar = getNativeRadarPlugin();
+    if (!nativeRadar?.installApkUpdate) return false;
+
+    setApkUpdateState("downloading");
+    setApkUpdateProgress(0);
+    setApkUpdateError(null);
+
+    try {
+      const res = await nativeRadar.installApkUpdate({ downloadUrl });
+      if (res?.needsInstallPermission) {
+        setApkUpdateState("needs_permission");
+        setApkUpdateProgress(null);
+        return false;
+      }
+      if (res?.installedPromptShown) {
+        setApkUpdateState("installing");
+        setApkUpdateProgress(100);
+      }
+      return true;
+    } catch (err) {
+      setApkUpdateState("error");
+      setApkUpdateProgress(null);
+      setApkUpdateError(
+        err instanceof Error ? err.message : "Gagal mengunduh pembaruan."
+      );
+      return false;
+    }
+  }, []);
 
   const checkApkVersion = useCallback(async () => {
     if (typeof window === "undefined" || !isCapacitorAndroid()) return;
@@ -145,13 +182,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           // APK lama belum mengembalikan versionCode
         }
       }
-      if (installedCode < Number(latest?.minVersionCode ?? 0)) {
+
+      const canSelfUpdate = Boolean(nativeRadar?.installApkUpdate);
+      const needsMandatory = installedCode < Number(latest?.minVersionCode ?? 0);
+      const hasNewerVersion =
+        canSelfUpdate &&
+        installedCode > 0 &&
+        installedCode < Number(latest?.latestVersionCode ?? 0);
+
+      if (needsMandatory || hasNewerVersion) {
+        const downloadUrl = String(latest.downloadUrl ?? "");
         setApkUpdateRequired({
           installedVersion: installedName,
           latestVersionName: String(latest.latestVersionName ?? "Terbaru"),
-          downloadUrl: String(latest.downloadUrl ?? ""),
+          downloadUrl,
           releaseNotes: String(latest.releaseNotes ?? ""),
+          canSelfUpdate,
         });
+        if (canSelfUpdate && !autoUpdateTriggeredRef.current && downloadUrl) {
+          autoUpdateTriggeredRef.current = true;
+          void runInAppUpdate(downloadUrl);
+        }
       } else {
         setApkUpdateRequired(null);
       }
@@ -160,7 +211,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setCheckingUpdate(false);
     }
+  }, [runInAppUpdate]);
+
+  useEffect(() => {
+    const nativeRadar = getNativeRadarPlugin();
+    if (!nativeRadar?.addListener) return;
+
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+    void nativeRadar
+      .addListener("apkDownloadProgress", (ev) => {
+        if (typeof ev.progress === "number") {
+          setApkUpdateProgress(ev.progress);
+        }
+        if (ev.status === "downloading") {
+          setApkUpdateState("downloading");
+        } else if (ev.status === "installing") {
+          setApkUpdateState("installing");
+          setApkUpdateProgress(100);
+        } else if (ev.status === "error") {
+          setApkUpdateState("error");
+          if (ev.message) setApkUpdateError(ev.message);
+        }
+      })
+      .then((handle) => {
+        listenerHandle = handle;
+      })
+      .catch(() => undefined);
+
+    return () => {
+      void listenerHandle?.remove();
+    };
   }, []);
+
+  useEffect(() => {
+    if (
+      !apkUpdateRequired?.canSelfUpdate ||
+      apkUpdateState !== "needs_permission"
+    ) {
+      return;
+    }
+    const onVisibleResume = () => {
+      if (document.visibilityState === "visible") {
+        void runInAppUpdate(apkUpdateRequired.downloadUrl);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibleResume);
+    return () => document.removeEventListener("visibilitychange", onVisibleResume);
+  }, [apkUpdateRequired, apkUpdateState, runInAppUpdate]);
 
   const showToast = useCallback((message: string, variant: ToastVariant = "info") => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -951,12 +1048,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* Layar Wajib Update APK sebelum membuka aplikasi */}
+      {/* Layar Update Otomatis APK langsung di dalam aplikasi */}
       {apkUpdateRequired && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-[99999] flex items-center justify-center bg-obsidian-950/95 p-5 backdrop-blur-md"
+          className="fixed inset-0 z-[99999] flex items-center justify-center bg-obsidian-950/95 p-5"
         >
           <div className="w-full max-w-md rounded-3xl border border-orange-500/50 bg-obsidian-900 p-6 text-center shadow-2xl">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -969,7 +1066,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               Update Aplikasi Tersedia
             </span>
             <h2 className="mt-2.5 text-xl font-extrabold text-white">
-              Wajib Update Ludo Touring
+              Pembaruan Ludo Touring
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">
               Versi terpasang: <strong>{apkUpdateRequired.installedVersion}</strong>{" "}
@@ -982,17 +1079,64 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               {apkUpdateRequired.releaseNotes}
             </p>
 
+            {apkUpdateRequired.canSelfUpdate &&
+              (apkUpdateState === "downloading" || apkUpdateState === "installing") && (
+                <div className="mt-4 space-y-2">
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-obsidian-950">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-orange-500 to-emerald-500 transition-all duration-200"
+                      style={{ width: `${Math.max(8, apkUpdateProgress ?? 12)}%` }}
+                    />
+                  </div>
+                  <p className="text-xs font-bold text-orange-300">
+                    {apkUpdateState === "installing"
+                      ? "Membuka pemasang aplikasi..."
+                      : `Mengunduh pembaruan di aplikasi... ${apkUpdateProgress ?? 0}%`}
+                  </p>
+                </div>
+              )}
+
+            {apkUpdateState === "needs_permission" && (
+              <p className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/15 p-2.5 text-xs font-semibold text-amber-200">
+                Aktifkan izin &ldquo;Izinkan dari sumber ini&rdquo; pada pengaturan Android lalu kembali ke aplikasi untuk melanjutkan pemasangan otomatis.
+              </p>
+            )}
+
+            {apkUpdateState === "error" && apkUpdateError && (
+              <p className="mt-3 rounded-xl border border-red-500/40 bg-red-500/15 p-2.5 text-xs text-red-200">
+                {apkUpdateError}
+              </p>
+            )}
+
             <div className="mt-5 space-y-2.5">
-              <a
-                href={apkUpdateRequired.downloadUrl}
-                download="ludo-touring.apk"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-red-600 px-4 py-3 text-sm font-extrabold text-white shadow-glow transition hover:brightness-110"
-              >
-                <Download className="h-4 w-4" />
-                Update APK Sekarang
-              </a>
+              {apkUpdateRequired.canSelfUpdate ? (
+                <button
+                  type="button"
+                  disabled={apkUpdateState === "downloading"}
+                  onClick={() => void runInAppUpdate(apkUpdateRequired.downloadUrl)}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-red-600 px-4 py-3 text-sm font-extrabold text-white shadow-glow transition hover:brightness-110 disabled:opacity-60"
+                >
+                  <Download className="h-4 w-4" />
+                  {apkUpdateState === "downloading"
+                    ? `Mengunduh... ${apkUpdateProgress ?? 0}%`
+                    : apkUpdateState === "installing"
+                    ? "Pasang Pembaruan"
+                    : apkUpdateState === "needs_permission"
+                    ? "Lanjutkan Pembaruan di Aplikasi"
+                    : "Update Langsung Sekarang"}
+                </button>
+              ) : (
+                <a
+                  href={apkUpdateRequired.downloadUrl}
+                  download="ludo-touring.apk"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-red-600 px-4 py-3 text-sm font-extrabold text-white shadow-glow transition hover:brightness-110"
+                >
+                  <Download className="h-4 w-4" />
+                  Update APK Sekarang
+                </a>
+              )}
               <button
                 type="button"
                 disabled={checkingUpdate}

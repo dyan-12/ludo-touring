@@ -28,6 +28,7 @@ export interface NativeRadarPermissionStatus {
   backgroundLocation: boolean;
   notifications: boolean;
   ignoringBatteryOptimizations: boolean;
+  canInstallPackages?: boolean;
   serviceRunning: boolean;
   stoppedManually?: boolean;
   notificationTapped?: boolean;
@@ -46,6 +47,20 @@ export interface NativeRadarPluginLike {
   requestAllPermissions: () => Promise<NativeRadarPermissionStatus>;
   requestBatteryOptimization: () => Promise<NativeRadarPermissionStatus>;
   openAppLocationSettings: () => Promise<NativeRadarPermissionStatus>;
+  installApkUpdate?: (options: { downloadUrl: string }) => Promise<{
+    started?: boolean;
+    needsInstallPermission?: boolean;
+    installedPromptShown?: boolean;
+    alreadyDownloading?: boolean;
+  }>;
+  addListener?: (
+    eventName: string,
+    listenerFunc: (data: {
+      progress?: number;
+      status?: string;
+      message?: string;
+    }) => void
+  ) => Promise<{ remove: () => Promise<void> }>;
 }
 
 interface CapacitorWindow extends Window {

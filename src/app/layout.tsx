@@ -32,8 +32,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="id" className="dark">
-      <body className="ludo-theme-bg relative min-h-screen font-sans text-zinc-100 antialiased selection:bg-orange-500/30 selection:text-orange-100">
+    <html lang="id" className="dark" style={{ backgroundColor: "#09090B" }}>
+      <body
+        style={{ backgroundColor: "#09090B", color: "#FAFAFA" }}
+        className="ludo-theme-bg relative min-h-screen font-sans text-zinc-100 antialiased selection:bg-orange-500/30 selection:text-orange-100"
+      >
         <div
           aria-hidden="true"
           className="ludo-theme-logo-layer pointer-events-none fixed inset-0 z-0"
