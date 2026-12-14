@@ -9,11 +9,21 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { AlertTriangle, CheckCircle2, Info, ShieldCheck, X, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  Info,
+  RefreshCw,
+  ShieldCheck,
+  X,
+  XCircle,
+} from "lucide-react";
 import { clearAllCache } from "@/lib/cache";
 import {
   getCapacitorBackgroundPlugin,
   getNativeRadarPlugin,
+  isCapacitorAndroid,
   type NativeRadarPermissionStatus,
 } from "@/lib/capacitorRadar";
 
@@ -92,11 +102,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [apkPermissions, setApkPermissions] =
     useState<NativeRadarPermissionStatus | null>(null);
   const [showApkPrompt, setShowApkPrompt] = useState<boolean>(false);
+  const [apkUpdateRequired, setApkUpdateRequired] = useState<{
+    installedVersion: string;
+    latestVersionName: string;
+    downloadUrl: string;
+    releaseNotes: string;
+  } | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
 
   const lastSentAtRef = useRef<number>(0);
   const latestCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const apkPromptDismissedRef = useRef<boolean>(false);
+
+  const checkApkVersion = useCallback(async () => {
+    if (typeof window === "undefined" || !isCapacitorAndroid()) return;
+    setCheckingUpdate(true);
+    try {
+      const res = await fetch("/api/app-version", { cache: "no-store" });
+      if (!res.ok) return;
+      const latest = await res.json();
+      const nativeRadar = getNativeRadarPlugin();
+      let installedCode = 0;
+      let installedName = "Versi Lama";
+      if (nativeRadar) {
+        try {
+          const st = await nativeRadar.getPermissionStatus();
+          if (typeof st.versionCode === "number" && st.versionCode > 0) {
+            installedCode = st.versionCode;
+            installedName = st.versionName
+              ? `v${st.versionName}`
+              : `Build ${st.versionCode}`;
+          }
+        } catch {
+          // APK lama belum mengembalikan versionCode
+        }
+      }
+      if (installedCode < Number(latest?.minVersionCode ?? 0)) {
+        setApkUpdateRequired({
+          installedVersion: installedName,
+          latestVersionName: String(latest.latestVersionName ?? "Terbaru"),
+          downloadUrl: String(latest.downloadUrl ?? ""),
+          releaseNotes: String(latest.releaseNotes ?? ""),
+        });
+      } else {
+        setApkUpdateRequired(null);
+      }
+    } catch {
+      // Abaikan gangguan jaringan sementara
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, []);
 
   const showToast = useCallback((message: string, variant: ToastVariant = "info") => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -278,7 +335,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     }
     void refreshUser();
-  }, [refreshUser]);
+    void checkApkVersion();
+  }, [refreshUser, checkApkVersion]);
 
   // Registrasi Service Worker PWA (hanya di browser biasa, tidak perlu di WebView APK)
   useEffect(() => {
@@ -843,6 +901,63 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 className="w-full rounded-xl border border-zinc-700 bg-obsidian-800 px-4 py-2 text-xs font-semibold text-zinc-300"
               >
                 Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Layar Wajib Update APK sebelum membuka aplikasi */}
+      {apkUpdateRequired && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[99999] flex items-center justify-center bg-obsidian-950/95 p-5 backdrop-blur-md"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-orange-500/50 bg-obsidian-900 p-6 text-center shadow-2xl">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/icons/icon-192.png"
+              alt="Ludo Touring"
+              className="mx-auto h-20 w-20 rounded-2xl border border-zinc-700 object-cover shadow-glow"
+            />
+            <span className="mt-4 inline-block rounded-full border border-orange-500/40 bg-orange-500/15 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-orange-300">
+              Update Aplikasi Tersedia
+            </span>
+            <h2 className="mt-2.5 text-xl font-extrabold text-white">
+              Wajib Update Ludo Touring
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">
+              Versi terpasang: <strong>{apkUpdateRequired.installedVersion}</strong>{" "}
+              &rarr; Versi terbaru:{" "}
+              <strong className="text-emerald-400">
+                v{apkUpdateRequired.latestVersionName}
+              </strong>
+            </p>
+            <p className="mt-2.5 rounded-2xl border border-zinc-800 bg-obsidian-950 p-3 text-xs leading-relaxed text-zinc-400">
+              {apkUpdateRequired.releaseNotes}
+            </p>
+
+            <div className="mt-5 space-y-2.5">
+              <a
+                href={apkUpdateRequired.downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-red-600 px-4 py-3 text-sm font-extrabold text-white shadow-glow transition hover:brightness-110"
+              >
+                <Download className="h-4 w-4" />
+                Update APK Sekarang
+              </a>
+              <button
+                type="button"
+                disabled={checkingUpdate}
+                onClick={() => void checkApkVersion()}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-800 px-4 py-2.5 text-xs font-semibold text-zinc-200 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`}
+                />
+                {checkingUpdate ? "Memeriksa..." : "Saya Sudah Update / Cek Ulang"}
               </button>
             </div>
           </div>

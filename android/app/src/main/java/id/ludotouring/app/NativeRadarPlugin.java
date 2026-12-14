@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -68,6 +69,19 @@ public class NativeRadarPlugin extends Plugin {
         SharedPreferences prefs = ctx.getSharedPreferences(NativeRadarService.PREFS_NAME, Context.MODE_PRIVATE);
         boolean stoppedManually = prefs.getBoolean("stopped_manually", false);
 
+        long versionCode = 0L;
+        String versionName = "";
+        try {
+            PackageInfo pInfo = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? pInfo.getLongVersionCode()
+                    : pInfo.versionCode;
+            if (pInfo.versionName != null) {
+                versionName = pInfo.versionName;
+            }
+        } catch (Exception ignored) {
+        }
+
         JSObject res = new JSObject();
         res.put("fineLocation", fine);
         res.put("backgroundLocation", bg);
@@ -77,6 +91,8 @@ public class NativeRadarPlugin extends Plugin {
         res.put("stoppedManually", stoppedManually);
         res.put("notificationTapped", MainActivity.consumeNotificationTap());
         res.put("sdkInt", Build.VERSION.SDK_INT);
+        res.put("versionCode", versionCode);
+        res.put("versionName", versionName);
         return res;
     }
 

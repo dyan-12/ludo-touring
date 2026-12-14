@@ -32,6 +32,8 @@ export interface NativeRadarPermissionStatus {
   stoppedManually?: boolean;
   notificationTapped?: boolean;
   sdkInt?: number;
+  versionCode?: number;
+  versionName?: string;
 }
 
 export interface NativeRadarPluginLike {

@@ -68,13 +68,16 @@ export function Navbar() {
                 alt="Ludo Touring"
                 className="h-9 w-9 shrink-0 rounded-xl border border-zinc-700/80 object-cover shadow-glow"
               />
-              <div className="leading-tight">
-                <span className="block text-sm font-extrabold tracking-tight text-white sm:text-base">
+              <div className="flex flex-wrap items-baseline gap-x-2 leading-tight">
+                <span className="text-sm font-extrabold tracking-tight text-white sm:text-base">
                   LUDO <span className="text-orange-500">TOURING</span>
                 </span>
-                <span className="hidden text-[10px] font-medium tracking-wider text-zinc-400 sm:block">
-                  RIDE TOGETHER • LIVE RADAR
-                </span>
+                {user && (
+                  <span className="max-w-[140px] truncate text-[11px] font-medium text-zinc-300 sm:max-w-none sm:text-xs">
+                    hallo, selamat datang{" "}
+                    <strong className="text-orange-400">{user.name}</strong>
+                  </span>
+                )}
               </div>
             </Link>
 
