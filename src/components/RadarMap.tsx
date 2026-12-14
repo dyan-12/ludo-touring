@@ -168,6 +168,39 @@ function buildDestinationIcon(isReturnMode = false): L.DivIcon {
   });
 }
 
+function computeBearingDeg(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const toDeg = (r: number) => (r * 180) / Math.PI;
+  const phi1 = toRad(lat1);
+  const phi2 = toRad(lat2);
+  const dLambda = toRad(lng2 - lng1);
+  const y = Math.sin(dLambda) * Math.cos(phi2);
+  const x =
+    Math.cos(phi1) * Math.sin(phi2) -
+    Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLambda);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+function buildRouteArrowIcon(angleDeg: number, color: string): L.DivIcon {
+  return L.divIcon({
+    className: "ludo-route-arrow",
+    iconSize: [20, 20],
+    iconAnchor: [10, 10],
+    html: `<div style="width:20px;height:20px;display:flex;align-items:center;justify-content:center;transform:rotate(${angleDeg.toFixed(
+      1
+    )}deg);filter:drop-shadow(0 1px 2px rgba(0,0,0,0.85));">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="${color}" stroke="#09090B" stroke-width="2">
+        <polygon points="12,2 21,20 12,15 3,20" />
+      </svg>
+    </div>`,
+  });
+}
+
 interface LeafletCanvasProps {
   participants: ParticipantItem[];
   currentUserId: number | null;
@@ -207,6 +240,7 @@ function LeafletMapCanvas({
   // State pengaman agar rute jalan biru TIDAK PERNAH hilang sebelum sampai tujuan
   const drawnRouteKeyRef = useRef<string>("");
   const fetchingRouteKeyRef = useRef<string>("");
+  const lastRouteTargetRef = useRef<string>("");
   const routeCacheRef = useRef<
     Map<string, { coords: [number, number][]; distanceKm: number; durationMin: number }>
   >(new Map());
@@ -570,10 +604,19 @@ function LeafletMapCanvas({
     }
   }, [renderNodes, hasDestinationCoords, destLat, destLng, destination?.name, isReturnMode]);
 
-  // Rute jalan terbaik (OSRM) yang selalu dipertahankan dan tidak pernah hilang sebelum sampai tujuan
+  // Rute jalan terbaik (via proxy /api/route) yang selalu dipertahankan dan dilengkapi panah arah
   useEffect(() => {
     const routeLayer = routeLayerRef.current;
     if (!routeLayer) return;
+
+    const currentTarget = `${isReturnMode ? "R" : "D"}:${destLat ?? ""},${
+      destLng ?? ""
+    }`;
+    if (lastRouteTargetRef.current && lastRouteTargetRef.current !== currentTarget) {
+      drawnRouteKeyRef.current = "";
+      fetchingRouteKeyRef.current = "";
+    }
+    lastRouteTargetRef.current = currentTarget;
 
     if (
       originLat === null ||
@@ -589,6 +632,43 @@ function LeafletMapCanvas({
       return;
     }
 
+    const drawDirectionalArrows = (
+      layer: L.LayerGroup,
+      coords: [number, number][],
+      arrowColor: string
+    ) => {
+      if (coords.length < 2) return;
+      if (coords.length === 2) {
+        const midLat = (coords[0][0] + coords[1][0]) / 2;
+        const midLng = (coords[0][1] + coords[1][1]) / 2;
+        const angle = computeBearingDeg(
+          coords[0][0],
+          coords[0][1],
+          coords[1][0],
+          coords[1][1]
+        );
+        L.marker([midLat, midLng], {
+          icon: buildRouteArrowIcon(angle, arrowColor),
+          interactive: false,
+          zIndexOffset: 650,
+        }).addTo(layer);
+        return;
+      }
+
+      const maxArrows = 5;
+      const step = Math.max(1, Math.floor(coords.length / (maxArrows + 1)));
+      for (let i = step; i < coords.length - 1; i += step) {
+        const ptA = coords[i];
+        const ptB = coords[Math.min(i + 1, coords.length - 1)];
+        const angle = computeBearingDeg(ptA[0], ptA[1], ptB[0], ptB[1]);
+        L.marker(ptA, {
+          icon: buildRouteArrowIcon(angle, arrowColor),
+          interactive: false,
+          zIndexOffset: 650,
+        }).addTo(layer);
+      }
+    };
+
     const drawPolylineCoords = (
       coords: [number, number][],
       distanceKm: number,
@@ -598,25 +678,32 @@ function LeafletMapCanvas({
       const layer = routeLayerRef.current;
       if (!layer) return;
       layer.clearLayers();
+      const arrowColor = isReturnMode
+        ? "#34D399"
+        : dashed
+        ? "#FB923C"
+        : "#38BDF8";
+
       if (dashed) {
         L.polyline(coords, {
-          color: "#FB923C",
-          weight: 3.5,
+          color: isReturnMode ? "#34D399" : "#FB923C",
+          weight: 4,
           dashArray: "8, 8",
-          opacity: 0.85,
+          opacity: 0.9,
         }).addTo(layer);
       } else {
         L.polyline(coords, {
-          color: "#1D4ED8",
+          color: isReturnMode ? "#065F46" : "#1D4ED8",
           weight: 8,
           opacity: 0.45,
         }).addTo(layer);
         L.polyline(coords, {
-          color: "#38BDF8",
+          color: isReturnMode ? "#10B981" : "#38BDF8",
           weight: 4.5,
           opacity: 0.95,
         }).addTo(layer);
       }
+      drawDirectionalArrows(layer, coords, arrowColor);
       onRouteInfoRef.current?.({ distanceKm, durationMin });
     };
 
@@ -624,7 +711,7 @@ function LeafletMapCanvas({
     const oLng = Number(originLng.toFixed(3));
     const dLat = Number(destLat.toFixed(6));
     const dLng = Number(destLng.toFixed(6));
-    const key = `${oLat},${oLng}->${dLat},${dLng}`;
+    const key = `${isReturnMode ? "R" : "D"}:${oLat},${oLng}->${dLat},${dLng}`;
 
     // Jika rute untuk area ini sudah tergambar atau sedang diambil, pertahankan tanpa cancel
     if (drawnRouteKeyRef.current === key || fetchingRouteKeyRef.current === key) {
@@ -642,29 +729,24 @@ function LeafletMapCanvas({
 
     const loadBestRoute = async () => {
       try {
-        const url = `https://router.project-osrm.org/route/v1/driving/${originLng},${originLat};${destLng},${destLat}?overview=full&geometries=geojson`;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error("OSRM failed");
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 8000);
+        const url = `/api/route?oLat=${originLat}&oLng=${originLng}&dLat=${destLat}&dLng=${destLng}`;
+        const res = await fetch(url, { signal: ac.signal });
+        clearTimeout(timer);
+        if (!res.ok) throw new Error("Route proxy failed");
         const json = await res.json();
-        const route = json?.routes?.[0];
-        const coords: [number, number][] | undefined =
-          route?.geometry?.coordinates?.map((pt: [number, number]) => [
-            pt[1],
-            pt[0],
-          ]);
+        const coords = json?.coords as [number, number][] | undefined;
 
-        if (coords && coords.length > 1) {
-          const distanceKm = Number((Number(route.distance ?? 0) / 1000).toFixed(1));
-          const durationMin = Math.max(
-            1,
-            Math.round(Number(route.duration ?? 0) / 60)
-          );
+        if (Array.isArray(coords) && coords.length > 1) {
+          const distanceKm = Number(json.distanceKm ?? 0);
+          const durationMin = Math.max(1, Number(json.durationMin ?? 1));
           routeCacheRef.current.set(key, { coords, distanceKm, durationMin });
           drawnRouteKeyRef.current = key;
           drawPolylineCoords(coords, distanceKm, durationMin, false);
           return;
         }
-        throw new Error("Empty OSRM geometry");
+        throw new Error("Empty route geometry");
       } catch {
         // Hanya gambar garis cadangan bila belum ada rute yang sedang tampil
         if (!drawnRouteKeyRef.current) {
@@ -692,7 +774,7 @@ function LeafletMapCanvas({
     };
 
     void loadBestRoute();
-  }, [originLat, originLng, hasDestinationCoords, destLat, destLng]);
+  }, [originLat, originLng, hasDestinationCoords, destLat, destLng, isReturnMode]);
 
   const handleFitAll = () => {
     const map = mapRef.current;

@@ -6,7 +6,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -21,6 +20,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -109,12 +109,11 @@ public class MainActivity extends BridgeActivity {
         int pad = dp(24);
         box.setPadding(pad, pad, pad, pad);
 
-        TextView title = new TextView(this);
-        title.setText("LUDO TOURING");
-        title.setTextColor(Color.parseColor("#F97316"));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setGravity(Gravity.CENTER);
+        ImageView logoView = new ImageView(this);
+        logoView.setImageResource(R.drawable.ludo_logo);
+        logoView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(180), dp(180));
+        logoView.setLayoutParams(logoLp);
 
         loadingSpinner = new ProgressBar(this);
         loadingSpinner.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#F97316")));
@@ -155,7 +154,7 @@ public class MainActivity extends BridgeActivity {
             startRenderWatchdog(webView);
         });
 
-        box.addView(title);
+        box.addView(logoView);
         box.addView(loadingSpinner);
         box.addView(loadingStatusText);
         box.addView(retryButton);
