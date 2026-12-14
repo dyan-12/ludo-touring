@@ -985,6 +985,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             <div className="mt-5 space-y-2.5">
               <a
                 href={apkUpdateRequired.downloadUrl}
+                download="ludo-touring.apk"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-red-600 px-4 py-3 text-sm font-extrabold text-white shadow-glow transition hover:brightness-110"

@@ -517,9 +517,8 @@ export default function ProfilePage() {
             </div>
             {!isNativeAndroid && (
               <a
-                href="https://github.com/dyan-12/ludo-touring/releases/download/android-latest/ludo-touring.apk"
-                target="_blank"
-                rel="noopener noreferrer"
+                href="/api/download-apk"
+                download="ludo-touring.apk"
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-emerald-500"
               >
                 <Download className="h-3.5 w-3.5" />
