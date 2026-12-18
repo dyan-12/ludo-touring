@@ -11,6 +11,7 @@ import {
   type TourRole,
 } from "@/lib/constants";
 import { normalizeWhatsAppTarget } from "@/lib/validators";
+import { CustomSelect } from "./CustomSelect";
 import { useApp } from "./ToastProvider";
 
 export interface ParticipantItem {
@@ -506,21 +507,20 @@ export function ParticipantsTab({
                         >
                           Peran:
                         </label>
-                        <select
+                        <CustomSelect
                           id={`role-${p.id}`}
                           disabled={updatingId === p.id}
                           value={p.role}
-                          onChange={(e) =>
-                            handleRoleChange(p.id, e.target.value as TourRole)
+                          onChange={(val) =>
+                            handleRoleChange(p.id, val as TourRole)
                           }
-                          className="rounded-lg border border-zinc-700 bg-obsidian-950 px-2.5 py-1 text-xs font-semibold text-zinc-100 focus:border-orange-500 focus:outline-none disabled:opacity-50"
-                        >
-                          {TOUR_ROLES.map((roleOption) => (
-                            <option key={roleOption} value={roleOption}>
-                              {roleOption}
-                            </option>
-                          ))}
-                        </select>
+                          menuAlign="right"
+                          options={TOUR_ROLES.map((roleOption) => ({
+                            value: roleOption,
+                            label: roleOption,
+                          }))}
+                          className="rounded-lg border border-zinc-700 bg-obsidian-950 px-2.5 py-1 text-xs font-semibold text-zinc-100"
+                        />
                       </div>
                     )}
                   </div>
@@ -606,20 +606,21 @@ export function ParticipantsTab({
                   <label className="mb-1 block text-xs font-semibold text-zinc-300">
                     Pilih Pasangan Boncengan (Member Terdaftar)
                   </label>
-                  <select
-                    required
+                  <CustomSelect
                     value={tandemPartnerId}
-                    onChange={(e) => setTandemPartnerId(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2.5 text-sm text-white focus:border-sky-500 focus:outline-none"
-                  >
-                    <option value="">-- Pilih Member --</option>
-                    {selectableMembers.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name} ({m.motor_type}
-                        {m.plate_number ? ` • ${m.plate_number}` : ""})
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setTandemPartnerId}
+                    placeholder="-- Pilih Member --"
+                    options={[
+                      { value: "", label: "-- Pilih Member --" },
+                      ...selectableMembers.map((m) => ({
+                        value: String(m.id),
+                        label: `${m.name} (${m.motor_type}${
+                          m.plate_number ? ` • ${m.plate_number}` : ""
+                        })`,
+                      })),
+                    ]}
+                    className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2.5 text-sm text-white"
+                  />
                 </div>
               )}
 

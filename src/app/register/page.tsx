@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, UserPlus, Users } from "lucide-react";
+import { CustomSelect } from "@/components/CustomSelect";
 import { useApp } from "@/components/ToastProvider";
 import { clearAllCache } from "@/lib/cache";
 
@@ -214,18 +215,19 @@ export default function RegisterPage() {
             </div>
 
             {tandemMode === "member" && (
-              <select
+              <CustomSelect
                 value={tandemUserId}
-                onChange={(e) => setTandemUserId(e.target.value)}
-                className="w-full rounded-xl border border-zinc-700 bg-obsidian-900 px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
-              >
-                <option value="">-- Pilih Member Terdaftar --</option>
-                {members.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.motor_type})
-                  </option>
-                ))}
-              </select>
+                onChange={setTandemUserId}
+                placeholder="-- Pilih Member Terdaftar --"
+                options={[
+                  { value: "", label: "-- Pilih Member Terdaftar --" },
+                  ...members.map((m) => ({
+                    value: String(m.id),
+                    label: `${m.name} (${m.motor_type})`,
+                  })),
+                ]}
+                className="w-full rounded-xl border border-zinc-700 bg-obsidian-900 px-3 py-2 text-xs text-white"
+              />
             )}
 
             {tandemMode === "custom" && (

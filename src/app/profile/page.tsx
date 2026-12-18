@@ -16,6 +16,7 @@ import {
   User,
   Users,
 } from "lucide-react";
+import { CustomSelect } from "@/components/CustomSelect";
 import { useApp } from "@/components/ToastProvider";
 import { getCachedEntry, invalidateCacheByPrefix, setCached } from "@/lib/cache";
 import {
@@ -429,21 +430,23 @@ export default function ProfilePage() {
             </div>
 
             {tandemMode === "member" && (
-              <select
+              <CustomSelect
                 value={tandemUserId}
-                onChange={(e) => setTandemUserId(e.target.value)}
-                className="w-full rounded-xl border border-zinc-700 bg-obsidian-900 px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
-              >
-                <option value="">-- Pilih Member Terdaftar --</option>
-                {directoryMembers
-                  .filter((m) => m.id !== user.id)
-                  .map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({m.motor_type}
-                      {m.plate_number ? ` • ${m.plate_number}` : ""})
-                    </option>
-                  ))}
-              </select>
+                onChange={setTandemUserId}
+                placeholder="-- Pilih Member Terdaftar --"
+                options={[
+                  { value: "", label: "-- Pilih Member Terdaftar --" },
+                  ...directoryMembers
+                    .filter((m) => m.id !== user.id)
+                    .map((m) => ({
+                      value: String(m.id),
+                      label: `${m.name} (${m.motor_type}${
+                        m.plate_number ? ` • ${m.plate_number}` : ""
+                      })`,
+                    })),
+                ]}
+                className="w-full rounded-xl border border-zinc-700 bg-obsidian-900 px-3 py-2 text-xs text-white"
+              />
             )}
 
             {tandemMode === "custom" && (

@@ -27,6 +27,7 @@ import {
   type SettlementSummary,
 } from "@/lib/settlements";
 import { normalizeWhatsAppTarget } from "@/lib/validators";
+import { CustomSelect } from "./CustomSelect";
 import type { ParticipantItem } from "./ParticipantsTab";
 import { useApp } from "./ToastProvider";
 
@@ -853,17 +854,15 @@ export function ExpensesTab({
                 <label className="mb-1 block text-[11px] font-semibold text-zinc-400">
                   Ditalangi Oleh
                 </label>
-                <select
+                <CustomSelect
                   value={paidBy || (currentUserId ? String(currentUserId) : "")}
-                  onChange={(e) => setPaidBy(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-2.5 py-2 text-sm text-white focus:border-orange-500 focus:outline-none"
-                >
-                  {participants.map((p) => (
-                    <option key={p.user_id} value={p.user_id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setPaidBy}
+                  options={participants.map((p) => ({
+                    value: String(p.user_id),
+                    label: p.name,
+                  }))}
+                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-2.5 py-2 text-sm text-white"
+                />
               </div>
 
               <div className="flex items-end sm:col-span-2">
@@ -885,34 +884,30 @@ export function ExpensesTab({
                 <label className="mb-1 block text-[11px] font-semibold text-zinc-400">
                   Member yang Bayar
                 </label>
-                <select
+                <CustomSelect
                   value={fromUserId || (currentUserId ? String(currentUserId) : "")}
-                  onChange={(e) => setFromUserId(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-2.5 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                >
-                  {participants.map((p) => (
-                    <option key={p.user_id} value={p.user_id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setFromUserId}
+                  options={participants.map((p) => ({
+                    value: String(p.user_id),
+                    label: p.name,
+                  }))}
+                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-2.5 py-2 text-sm text-white"
+                />
               </div>
 
               <div className="sm:col-span-3">
                 <label className="mb-1 block text-[11px] font-semibold text-zinc-400">
                   Setor Ke (Penerima)
                 </label>
-                <select
+                <CustomSelect
                   value={toUserId}
-                  onChange={(e) => setToUserId(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-2.5 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                >
-                  {participants.map((p) => (
-                    <option key={p.user_id} value={p.user_id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setToUserId}
+                  options={participants.map((p) => ({
+                    value: String(p.user_id),
+                    label: p.name,
+                  }))}
+                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-2.5 py-2 text-sm text-white"
+                />
               </div>
 
               <div className="sm:col-span-2">
@@ -963,20 +958,18 @@ export function ExpensesTab({
                 <label className="mb-1 block text-[11px] font-semibold text-zinc-400">
                   Pilih Member (Satu per Satu)
                 </label>
-                <select
+                <CustomSelect
                   value={
                     personalUserId ||
                     (participants[0]?.user_id ? String(participants[0].user_id) : "")
                   }
-                  onChange={(e) => setPersonalUserId(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-2.5 py-2 text-sm text-white focus:border-violet-500 focus:outline-none"
-                >
-                  {participants.map((p) => (
-                    <option key={p.user_id} value={p.user_id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setPersonalUserId}
+                  options={participants.map((p) => ({
+                    value: String(p.user_id),
+                    label: p.name,
+                  }))}
+                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-2.5 py-2 text-sm text-white"
+                />
               </div>
 
               <div className="sm:col-span-5">
@@ -1406,19 +1399,15 @@ export function ExpensesTab({
                         >
                           {isEditing ? (
                             <div className="space-y-2">
-                              <select
+                              <CustomSelect
                                 value={editPersonalUserId}
-                                onChange={(e) =>
-                                  setEditPersonalUserId(e.target.value)
-                                }
+                                onChange={setEditPersonalUserId}
+                                options={participants.map((p) => ({
+                                  value: String(p.user_id),
+                                  label: p.name,
+                                }))}
                                 className="w-full rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1.5 text-xs text-white"
-                              >
-                                {participants.map((p) => (
-                                  <option key={p.user_id} value={p.user_id}>
-                                    {p.name}
-                                  </option>
-                                ))}
-                              </select>
+                              />
                               <div className="flex gap-1.5">
                                 <input
                                   type="text"

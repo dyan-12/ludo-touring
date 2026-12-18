@@ -20,6 +20,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
+import { CustomSelect } from "@/components/CustomSelect";
 import { ExpensesTab } from "@/components/ExpensesTab";
 import { LiveRadarTab, type TourTargetPatch } from "@/components/LiveRadarTab";
 import {
@@ -677,21 +678,18 @@ export default function TourDetailPage() {
           <div className="flex flex-wrap items-center gap-2 lg:flex-col lg:items-end">
             {isCreator ? (
               <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Ubah status touring"
+                <CustomSelect
+                  ariaLabel="Ubah status touring"
                   disabled={actionBusy}
                   value={tour.status}
-                  onChange={(e) =>
-                    void handleStatusChange(e.target.value as TourStatus)
-                  }
-                  className="rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-xs font-semibold text-zinc-100 focus:border-orange-500 focus:outline-none"
-                >
-                  {TOUR_STATUSES.map((st) => (
-                    <option key={st} value={st}>
-                      Status: {STATUS_META[st].label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => void handleStatusChange(val as TourStatus)}
+                  menuAlign="right"
+                  options={TOUR_STATUSES.map((st) => ({
+                    value: st,
+                    label: `Status: ${STATUS_META[st].label}`,
+                  }))}
+                  className="rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-xs font-semibold text-zinc-100"
+                />
                 <button
                   type="button"
                   disabled={actionBusy}

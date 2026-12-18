@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { CreateTourModal } from "@/components/CreateTourModal";
+import { CustomSelect } from "@/components/CustomSelect";
 import { useApp } from "@/components/ToastProvider";
 import type { TourListItem } from "@/components/TourCard";
 import { getCachedEntry, invalidateCacheByPrefix, setCached } from "@/lib/cache";
@@ -699,16 +700,15 @@ export default function AdminDashboardPage() {
                 placeholder="Password Awal (min 6)"
                 className="rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none"
               />
-              <select
+              <CustomSelect
                 value={mRole}
-                onChange={(e) =>
-                  setMRole(e.target.value === "admin" ? "admin" : "member")
-                }
-                className="rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none"
-              >
-                <option value="member">Role: Member</option>
-                <option value="admin">Role: Admin</option>
-              </select>
+                onChange={(val) => setMRole(val === "admin" ? "admin" : "member")}
+                options={[
+                  { value: "member", label: "Role: Member" },
+                  { value: "admin", label: "Role: Admin" },
+                ]}
+                className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white"
+              />
               <button
                 type="submit"
                 disabled={addingMember}
@@ -875,19 +875,18 @@ export default function AdminDashboardPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <select
+                  <CustomSelect
                     value={t.status}
-                    onChange={(e) =>
-                      void handleUpdateTourStatus(t.id, e.target.value as TourStatus)
+                    onChange={(val) =>
+                      void handleUpdateTourStatus(t.id, val as TourStatus)
                     }
+                    menuAlign="right"
+                    options={TOUR_STATUSES.map((opt) => ({
+                      value: opt,
+                      label: STATUS_META[opt].label,
+                    }))}
                     className="rounded-xl border border-zinc-700 bg-obsidian-950 px-2.5 py-1.5 text-xs font-semibold text-zinc-100"
-                  >
-                    {TOUR_STATUSES.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {STATUS_META[opt].label}
-                      </option>
-                    ))}
-                  </select>
+                  />
 
                   <Link
                     href={`/tours/${t.id}`}
@@ -1064,17 +1063,18 @@ export default function AdminDashboardPage() {
                   <label className="mb-1 block text-xs font-semibold text-zinc-300">
                     Role Akun
                   </label>
-                  <select
+                  <CustomSelect
                     value={editRole}
                     disabled={editTarget.id === user.id}
-                    onChange={(e) =>
-                      setEditRole(e.target.value === "admin" ? "admin" : "member")
+                    onChange={(val) =>
+                      setEditRole(val === "admin" ? "admin" : "member")
                     }
-                    className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none disabled:opacity-50"
-                  >
-                    <option value="member">Member</option>
-                    <option value="admin">Admin</option>
-                  </select>
+                    options={[
+                      { value: "member", label: "Member" },
+                      { value: "admin", label: "Admin" },
+                    ]}
+                    className="w-full rounded-xl border border-zinc-700 bg-obsidian-950 px-3 py-2 text-sm text-white"
+                  />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-zinc-300">
