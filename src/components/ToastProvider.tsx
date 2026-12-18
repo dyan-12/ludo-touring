@@ -725,6 +725,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user) return;
     const pingPresence = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
       const isTourMapPath =
         typeof window !== "undefined" &&
         window.location.pathname.startsWith("/tours/");
@@ -736,7 +739,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
 
     pingPresence();
-    const timer = setInterval(pingPresence, 20000);
+    const timer = setInterval(pingPresence, 60_000);
     const onVisible = () => {
       if (document.visibilityState === "visible") {
         pingPresence();
@@ -1002,12 +1005,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .then((loc) => {
             if (loc?.available && typeof loc.lat === "number" && typeof loc.lng === "number") {
               acceptSample(loc.lat, loc.lng, loc.accuracy, "native");
+              return;
+            }
+            if ("geolocation" in navigator) {
+              navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                  acceptSample(
+                    pos.coords.latitude,
+                    pos.coords.longitude,
+                    pos.coords.accuracy,
+                    "browser"
+                  );
+                },
+                () => undefined,
+                { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+              );
             }
           })
           .catch(() => undefined);
-      }
-
-      if ("geolocation" in navigator) {
+      } else if ("geolocation" in navigator) {
         navigator.geolocation.getCurrentPosition(
           (pos) => {
             acceptSample(

@@ -16,7 +16,6 @@ import android.location.LocationListener;
 import android.location.LocationManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
-import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -50,7 +49,8 @@ public class NativeRadarService extends Service {
     private static final int NOTIFICATION_ID = 7721;
     private static final long MAX_STALE_PREFS_MS = 60_000L;
     private static final long MAX_STALE_LAST_KNOWN_MS = 45_000L;
-    private static final long KEEPALIVE_PING_INTERVAL_MS = 12_000L;
+    private static final long KEEPALIVE_PING_INTERVAL_MS = 15_000L;
+    private static final long WAKE_LOCK_TIMEOUT_MS = 15_000L;
     private static final long[] RECONNECT_BACKOFF_MS = new long[]{3000L, 6000L, 15000L, 30000L};
     private static final float MAX_ACCEPTABLE_ACCURACY_M = 150f;
     private static final String DEFAULT_SERVER_URL = "https://ludo-touring.vercel.app";
@@ -84,7 +84,6 @@ public class NativeRadarService extends Service {
     private LocationCallback fusedLocationCallback;
     private boolean fusedRegistered = false;
     private PowerManager.WakeLock wakeLock;
-    private WifiManager.WifiLock wifiLock;
     private ScheduledExecutorService scheduler;
     private boolean listenerRegistered = false;
     private ConnectivityManager connectivityManager;
@@ -477,7 +476,6 @@ public class NativeRadarService extends Service {
             RadarHeartbeatSender.appendLog(this, "INFO", "Background ForegroundService aktif (mode location)");
         }
         isRunning = true;
-        acquireLocks();
         registerLocationUpdates();
         startHeartbeatLoop();
         scheduleDozeWakeAlarm();
@@ -487,9 +485,13 @@ public class NativeRadarService extends Service {
             scheduler.execute(new Runnable() {
                 @Override
                 public void run() {
-                    acquireLocks();
-                    seedLastKnownLocation();
-                    sendNativeHeartbeat(true);
+                    acquireTimedWakeLock();
+                    try {
+                        seedLastKnownLocation();
+                        sendNativeHeartbeat(true);
+                    } finally {
+                        releaseLocks();
+                    }
                 }
             });
         }
@@ -612,7 +614,7 @@ public class NativeRadarService extends Service {
         }
     }
 
-    private void acquireLocks() {
+    private void acquireTimedWakeLock() {
         try {
             if (wakeLock == null) {
                 PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -624,25 +626,9 @@ public class NativeRadarService extends Service {
                     wakeLock.setReferenceCounted(false);
                 }
             }
-            if (wakeLock != null && !wakeLock.isHeld()) {
-                wakeLock.acquire();
-            }
-        } catch (Exception ignored) {
-        }
-
-        try {
-            if (wifiLock == null) {
-                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-                if (wm != null) {
-                    int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                            ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                            : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
-                    wifiLock = wm.createWifiLock(mode, "LudoTouring::NativeRadarWifiLock");
-                    wifiLock.setReferenceCounted(false);
-                }
-            }
-            if (wifiLock != null && !wifiLock.isHeld()) {
-                wifiLock.acquire();
+            if (wakeLock != null) {
+                // Pakai wake lock berbatas waktu hanya selama request jaringan agar CPU bisa tidur & HP tidak panas
+                wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS);
             }
         } catch (Exception ignored) {
         }
@@ -652,12 +638,6 @@ public class NativeRadarService extends Service {
         if (wakeLock != null && wakeLock.isHeld()) {
             try {
                 wakeLock.release();
-            } catch (Exception ignored) {
-            }
-        }
-        if (wifiLock != null && wifiLock.isHeld()) {
-            try {
-                wifiLock.release();
             } catch (Exception ignored) {
             }
         }
@@ -731,12 +711,13 @@ public class NativeRadarService extends Service {
                         acceptLocationIfBetter(location);
                     }
                 });
-                LocationRequest req = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1500L)
-                        .setGranularity(Granularity.GRANULARITY_FINE)
+                // Gunakan 1 sumber FusedLocationProviderClient dengan interval hemat daya & jarak min 2m agar chip GPS tidak panas
+                LocationRequest req = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 3000L)
+                        .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
                         .setWaitForAccurateLocation(false)
-                        .setMinUpdateIntervalMillis(1000L)
-                        .setMinUpdateDistanceMeters(0f)
-                        .setMaxUpdateDelayMillis(2000L)
+                        .setMinUpdateIntervalMillis(2500L)
+                        .setMinUpdateDistanceMeters(2f)
+                        .setMaxUpdateDelayMillis(5000L)
                         .build();
                 fusedLocationCallback = new LocationCallback() {
                     @Override
@@ -764,7 +745,8 @@ public class NativeRadarService extends Service {
             }
         }
 
-        if (listenerRegistered || locationManager == null) return;
+        // Fallback ke LocationManager GPS hanya jika FusedLocationProviderClient tidak tersedia
+        if (fusedRegistered || listenerRegistered || locationManager == null) return;
 
         try {
             if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
@@ -774,42 +756,8 @@ public class NativeRadarService extends Service {
                 }
                 locationManager.requestLocationUpdates(
                         LocationManager.GPS_PROVIDER,
-                        1500L,
-                        0f,
-                        locationListener,
-                        Looper.getMainLooper()
-                );
-            }
-        } catch (Exception ignored) {
-        }
-
-        try {
-            if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                Location lastNet = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
-                if (lastNet != null && !isLocationTooOld(lastNet, 20_000L) && lastNet.hasAccuracy() && lastNet.getAccuracy() <= 60f) {
-                    acceptLocationIfBetter(lastNet);
-                }
-                locationManager.requestLocationUpdates(
-                        LocationManager.NETWORK_PROVIDER,
-                        5000L,
-                        0f,
-                        locationListener,
-                        Looper.getMainLooper()
-                );
-            }
-        } catch (Exception ignored) {
-        }
-
-        try {
-            if (locationManager.isProviderEnabled(LocationManager.PASSIVE_PROVIDER)) {
-                Location lastPassive = locationManager.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER);
-                if (lastPassive != null && !isLocationTooOld(lastPassive, 20_000L) && lastPassive.hasAccuracy() && lastPassive.getAccuracy() <= 60f) {
-                    acceptLocationIfBetter(lastPassive);
-                }
-                locationManager.requestLocationUpdates(
-                        LocationManager.PASSIVE_PROVIDER,
-                        2000L,
-                        0f,
+                        3000L,
+                        2f,
                         locationListener,
                         Looper.getMainLooper()
                 );
@@ -828,7 +776,7 @@ public class NativeRadarService extends Service {
             public void run() {
                 sendNativeHeartbeat(false);
             }
-        }, 1, 1, TimeUnit.SECONDS);
+        }, 2, 2, TimeUnit.SECONDS);
     }
 
     private void sendNativeHeartbeat(boolean force) {
@@ -852,9 +800,7 @@ public class NativeRadarService extends Service {
 
         if (!heartbeatInFlight.compareAndSet(false, true)) return;
         try {
-            if (wakeLock == null || !wakeLock.isHeld()) {
-                acquireLocks();
-            }
+            acquireTimedWakeLock();
             lastHeartbeatSentWallMs = System.currentTimeMillis();
             if (trackingToken == null || trackingToken.isEmpty()) {
                 SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
@@ -906,6 +852,7 @@ public class NativeRadarService extends Service {
                 }
             }
         } finally {
+            releaseLocks();
             heartbeatInFlight.set(false);
         }
     }

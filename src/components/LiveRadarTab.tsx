@@ -133,6 +133,7 @@ export function LiveRadarTab({
   const lastPushAtRef = useRef<number>(0);
   const lastSentCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const lastPatchAtRef = useRef<number>(0);
+  const lastStatusUiAtRef = useRef<number>(0);
   const knownParticipantIdsRef = useRef<Set<number>>(new Set());
   const [isAppVisible, setIsAppVisible] = useState<boolean>(
     typeof document === "undefined" ? true : document.visibilityState === "visible"
@@ -471,12 +472,15 @@ export function LiveRadarTab({
         speedMps,
       };
       coordsRef.current = next;
-      const speedKmh = Math.round(speedMps * 3.6);
-      setGpsStatus(
-        `Terkunci (${next.lat}, ${next.lng} • ~${Math.round(acc)}m • ${speedKmh} km/j${
-          source === "native" ? " GPS" : ""
-        })`
-      );
+      if (nowMs - lastStatusUiAtRef.current >= 2500) {
+        lastStatusUiAtRef.current = nowMs;
+        const speedKmh = Math.round(speedMps * 3.6);
+        setGpsStatus(
+          `Terkunci (${next.lat}, ${next.lng} • ~${Math.round(acc)}m • ${speedKmh} km/j${
+            source === "native" ? " GPS" : ""
+          })`
+        );
+      }
       if (source === "browser" && acc <= 65) {
         void getNativeRadarPlugin()?.syncCoordinates?.({
           lat: next.lat,
@@ -524,7 +528,7 @@ export function LiveRadarTab({
       }
     }
 
-    if (coordsRef.current && Date.now() - coordsRef.current.updatedAt <= 2500) {
+    if (coordsRef.current && Date.now() - coordsRef.current.updatedAt <= 4000) {
       return coordsRef.current;
     }
 
@@ -730,7 +734,8 @@ export function LiveRadarTab({
       }
     }
 
-    if (isJoined && typeof window !== "undefined" && "geolocation" in navigator) {
+    // Di Android APK cukup dengarkan lokasi dari NativeRadarService (hindari watchPosition ganda yang bikin HP hangat)
+    if (!nativeRadar && isJoined && typeof window !== "undefined" && "geolocation" in navigator) {
       watchId = navigator.geolocation.watchPosition(
         (pos) => {
           applyGeoPosition(pos);
@@ -759,7 +764,7 @@ export function LiveRadarTab({
       } else {
         void fetchRadarParticipants();
       }
-    }, 1000);
+    }, 2500);
 
     return () => {
       disposed = true;
