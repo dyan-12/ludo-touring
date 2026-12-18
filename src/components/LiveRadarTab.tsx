@@ -34,6 +34,7 @@ import {
 } from "@/lib/capacitorRadar";
 import { SOS_PRESETS, formatRelativeTime } from "@/lib/constants";
 import { buildSosWhatsAppText } from "@/lib/settlements";
+import { LiveRadarBackgroundCard } from "./LiveRadarBackgroundCard";
 import type { ParticipantItem } from "./ParticipantsTab";
 import type { RouteMetrics } from "./RadarMap";
 import { useApp } from "./ToastProvider";
@@ -1179,8 +1180,20 @@ export function LiveRadarTab({
           </div>
         </div>
 
-        {/* Tombol SOS / Darurat */}
-        <div className="flex flex-col justify-center rounded-2xl border border-zinc-800 bg-obsidian-900 p-4">
+        {/* Kolom Kanan: Kontrol Live Radar Background + Tombol SOS / Darurat */}
+        <div className="flex flex-col justify-center gap-3">
+          <LiveRadarBackgroundCard
+            disabled={isCompleted}
+            onStarted={() => {
+              setRadarActive(true);
+              void pushMyLocation(true);
+            }}
+            onStopped={() => {
+              setGpsStatus("Live Radar Background Dihentikan (Offline)");
+            }}
+          />
+
+          <div className="flex flex-col justify-center rounded-2xl border border-zinc-800 bg-obsidian-900 p-4">
           {myParticipant?.is_sos ? (
             <button
               type="button"
@@ -1207,6 +1220,7 @@ export function LiveRadarTab({
               ? "Kirim titik koordinat & kendala ke semua rider."
               : "Gabung rombongan untuk mengaktifkan tombol SOS."}
           </p>
+          </div>
         </div>
       </div>
 
