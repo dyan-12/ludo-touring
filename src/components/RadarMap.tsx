@@ -441,7 +441,15 @@ function LeafletMapCanvas({
   useEffect(() => {
     if (isRoadCaptain && pickDestinationMode) {
       setFollowMe(false);
-      mapRef.current?.stop();
+      const map = mapRef.current;
+      const layer = tileLayerRef.current;
+      if (map) {
+        const raf = requestAnimationFrame(() => {
+          map.invalidateSize({ animate: false });
+          layer?.redraw();
+        });
+        return () => cancelAnimationFrame(raf);
+      }
     }
   }, [isRoadCaptain, pickDestinationMode]);
 
@@ -511,6 +519,7 @@ function LeafletMapCanvas({
           lastW = w;
           lastH = h;
           map.invalidateSize({ animate: false });
+          tileLayerRef.current?.redraw();
         }
       });
       resizeObserver.observe(containerRef.current);
@@ -1085,11 +1094,7 @@ function LeafletMapCanvas({
       className={
         isFullScreen
           ? "bg-obsidian-950"
-          : `relative overflow-hidden rounded-2xl border bg-obsidian-950 ${
-              isRoadCaptain && pickDestinationMode
-                ? "border-orange-500 ring-2 ring-orange-500/40"
-                : "border-zinc-800"
-            }`
+          : "relative overflow-hidden rounded-2xl border border-zinc-800 bg-obsidian-950"
       }
     >
       <div
@@ -1099,9 +1104,7 @@ function LeafletMapCanvas({
             ? { width: "100vw", height: "100dvh", backgroundColor: "#18181b" }
             : { backgroundColor: "#18181b" }
         }
-        className={`${
-          isFullScreen ? "h-full w-full" : "h-[360px] w-full sm:h-[440px]"
-        } ${isRoadCaptain && pickDestinationMode ? "cursor-crosshair" : ""}`}
+        className={isFullScreen ? "h-full w-full" : "h-[360px] w-full sm:h-[440px]"}
         aria-label="Peta Live Radar Rombongan"
       />
 
@@ -1116,70 +1119,68 @@ function LeafletMapCanvas({
         </button>
       )}
 
-      {isRoadCaptain && pickDestinationMode && (
-        <div
-          className={`pointer-events-none absolute z-[1100] rounded-xl border border-orange-500/60 bg-orange-600/95 px-3 py-1.5 text-xs font-bold text-white shadow-lg ${
-            isFullScreen ? "left-3 top-16" : "left-3 top-3"
-          }`}
-        >
-          {pickModePrompt || "Ketuk titik lokasi tujuan akhir di peta"}
-        </div>
-      )}
-
       <div
-        className={`absolute right-3 z-[1100] flex flex-wrap items-center justify-end gap-1.5 ${
+        className={`pointer-events-none absolute right-3 z-[1100] flex max-w-[calc(100%-1.5rem)] flex-col items-end gap-1.5 ${
           isFullScreen ? "top-4" : "top-3"
         }`}
       >
-        <button
-          type="button"
-          onClick={handleCycleMapStyle}
-          title="Ganti tampilan Google Maps"
-          className="flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-2.5 py-1.5 text-xs font-semibold text-zinc-100 shadow-lg transition hover:border-sky-500/60 hover:text-sky-300"
-        >
-          <Layers className="h-3.5 w-3.5 text-sky-400" />
-          {GOOGLE_TILE_MODES[mapStyle].label}
-        </button>
-
-        {meNode && (
+        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
           <button
             type="button"
-            onClick={handleFocusMe}
-            className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-lg transition ${
-              followMe
-                ? "border-sky-400 bg-sky-600/90 text-white"
-                : "border-emerald-500/50 bg-obsidian-900/95 text-emerald-300 hover:border-emerald-400 hover:text-white"
-            }`}
+            onClick={handleCycleMapStyle}
+            title="Ganti tampilan Google Maps"
+            className="flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-2.5 py-1.5 text-xs font-semibold text-zinc-100 shadow-lg transition hover:border-sky-500/60 hover:text-sky-300"
           >
-            {followMe ? (
-              <Compass className="h-3.5 w-3.5 text-white" />
-            ) : (
-              <LocateFixed className="h-3.5 w-3.5 text-emerald-400" />
-            )}
-            {followMe ? "Ikuti Saya" : "Lokasi Saya"}
+            <Layers className="h-3.5 w-3.5 text-sky-400" />
+            {GOOGLE_TILE_MODES[mapStyle].label}
           </button>
-        )}
 
-        {(renderNodes.length > 0 || hasDestinationCoords) && (
-          <button
-            type="button"
-            onClick={handleFitAll}
-            className="flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-3 py-1.5 text-xs font-semibold text-zinc-100 shadow-lg transition hover:border-orange-500/60 hover:text-orange-300"
-          >
-            <Crosshair className="h-3.5 w-3.5 text-orange-400" />
-            Fokus Rombongan
-          </button>
-        )}
+          {meNode && (
+            <button
+              type="button"
+              onClick={handleFocusMe}
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-lg transition ${
+                followMe
+                  ? "border-sky-400 bg-sky-600/90 text-white"
+                  : "border-emerald-500/50 bg-obsidian-900/95 text-emerald-300 hover:border-emerald-400 hover:text-white"
+              }`}
+            >
+              {followMe ? (
+                <Compass className="h-3.5 w-3.5 text-white" />
+              ) : (
+                <LocateFixed className="h-3.5 w-3.5 text-emerald-400" />
+              )}
+              {followMe ? "Ikuti Saya" : "Lokasi Saya"}
+            </button>
+          )}
 
-        {!isFullScreen && onEnterFullScreen && (
-          <button
-            type="button"
-            onClick={onEnterFullScreen}
-            className="flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-3 py-1.5 text-xs font-semibold text-zinc-100 shadow-lg transition hover:border-sky-500/60 hover:text-sky-300"
-          >
-            <Maximize2 className="h-3.5 w-3.5 text-sky-400" />
-            Fokus Map
-          </button>
+          {(renderNodes.length > 0 || hasDestinationCoords) && (
+            <button
+              type="button"
+              onClick={handleFitAll}
+              className="flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-3 py-1.5 text-xs font-semibold text-zinc-100 shadow-lg transition hover:border-orange-500/60 hover:text-orange-300"
+            >
+              <Crosshair className="h-3.5 w-3.5 text-orange-400" />
+              Fokus Rombongan
+            </button>
+          )}
+
+          {!isFullScreen && onEnterFullScreen && (
+            <button
+              type="button"
+              onClick={onEnterFullScreen}
+              className="flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-3 py-1.5 text-xs font-semibold text-zinc-100 shadow-lg transition hover:border-sky-500/60 hover:text-sky-300"
+            >
+              <Maximize2 className="h-3.5 w-3.5 text-sky-400" />
+              Fokus Map
+            </button>
+          )}
+        </div>
+
+        {isRoadCaptain && pickDestinationMode && (
+          <div className="pointer-events-none rounded-xl border border-orange-500/60 bg-orange-600/95 px-3 py-1.5 text-right text-xs font-bold text-white shadow-lg">
+            {pickModePrompt || "Ketuk titik lokasi tujuan akhir di peta"}
+          </div>
         )}
       </div>
 

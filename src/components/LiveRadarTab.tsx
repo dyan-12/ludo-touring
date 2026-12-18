@@ -366,6 +366,7 @@ export function LiveRadarTab({
       }
       onTourTargetUpdated?.({ status: "completed", return_mode: false });
       setPickMode("none");
+      setRouteInfo(null);
       showToast("Perjalanan touring resmi diselesaikan!", "success");
     } catch {
       showToast("Koneksi gagal saat menyelesaikan perjalanan.", "error");
@@ -1138,7 +1139,7 @@ export function LiveRadarTab({
                 Perjalanan Selesai
               </span>
             )}
-            {routeInfo && (
+            {!isCompleted && routeInfo && (
               <span className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold text-sky-300">
                 <Navigation className="h-3 w-3" />
                 {routeInfo.distanceKm} km &bull; ~{routeInfo.durationMin} mnt
@@ -1146,7 +1147,9 @@ export function LiveRadarTab({
             )}
           </div>
           <p className="text-[11px] text-zinc-400">
-            {activeTargetLat !== null && activeTargetLng !== null
+            {isCompleted
+              ? "Perjalanan selesai. Petunjuk rute jalan dan penanda tujuan telah dihilangkan."
+              : activeTargetLat !== null && activeTargetLng !== null
               ? `Koordinat ${returnMode ? "titik kumpul" : "tujuan"}: ${activeTargetLat.toFixed(
                   5
                 )}, ${activeTargetLng.toFixed(5)} (garis biru menunjukkan rute jalan terbaik)`
@@ -1157,7 +1160,7 @@ export function LiveRadarTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {activeTargetLat !== null && activeTargetLng !== null && (
+          {!isCompleted && activeTargetLat !== null && activeTargetLng !== null && (
             <a
               href={`https://www.google.com/maps/dir/?api=1&destination=${activeTargetLat},${activeTargetLng}&travelmode=driving`}
               target="_blank"
@@ -1171,49 +1174,53 @@ export function LiveRadarTab({
 
           {isRoadCaptain && (
             <>
-              <button
-                type="button"
-                disabled={savingDest}
-                onClick={() =>
-                  setPickMode((prev) =>
-                    prev !== "none" ? "none" : returnMode ? "meeting" : "dest"
-                  )
-                }
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
-                  pickMode !== "none"
-                    ? "bg-orange-600 text-white shadow-glow"
-                    : "border border-orange-500/40 bg-orange-500/15 text-orange-300 hover:bg-orange-500 hover:text-white"
-                }`}
-              >
-                <Flag className="h-3.5 w-3.5" />
-                {savingDest
-                  ? "Menyimpan..."
-                  : pickMode !== "none"
-                  ? "Batal Pilih Titik"
-                  : returnMode
-                  ? "Geser Titik Kumpul"
-                  : destLat !== null
-                  ? "Geser Titik Tujuan"
-                  : "Tentukan Titik di Peta"}
-              </button>
+              {!isCompleted && (
+                <>
+                  <button
+                    type="button"
+                    disabled={savingDest}
+                    onClick={() =>
+                      setPickMode((prev) =>
+                        prev !== "none" ? "none" : returnMode ? "meeting" : "dest"
+                      )
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                      pickMode !== "none"
+                        ? "bg-orange-600 text-white shadow-glow"
+                        : "border border-orange-500/40 bg-orange-500/15 text-orange-300 hover:bg-orange-500 hover:text-white"
+                    }`}
+                  >
+                    <Flag className="h-3.5 w-3.5" />
+                    {savingDest
+                      ? "Menyimpan..."
+                      : pickMode !== "none"
+                      ? "Batal Pilih Titik"
+                      : returnMode
+                      ? "Geser Titik Kumpul"
+                      : destLat !== null
+                      ? "Geser Titik Tujuan"
+                      : "Tentukan Titik di Peta"}
+                  </button>
 
-              <button
-                type="button"
-                disabled={returningHome || savingDest || finishingTrip}
-                onClick={() => void handleContinueHome()}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition disabled:opacity-50 ${
-                  returnMode
-                    ? "border border-amber-500/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500 hover:text-obsidian-950"
-                    : "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-600 hover:text-white"
-                }`}
-              >
-                <CornerDownLeft className="h-3.5 w-3.5" />
-                {returningHome
-                  ? "Memproses..."
-                  : returnMode
-                  ? "Kembali ke Tujuan Awal"
-                  : "Lanjutkan Pulang"}
-              </button>
+                  <button
+                    type="button"
+                    disabled={returningHome || savingDest || finishingTrip}
+                    onClick={() => void handleContinueHome()}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition disabled:opacity-50 ${
+                      returnMode
+                        ? "border border-amber-500/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500 hover:text-obsidian-950"
+                        : "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-600 hover:text-white"
+                    }`}
+                  >
+                    <CornerDownLeft className="h-3.5 w-3.5" />
+                    {returningHome
+                      ? "Memproses..."
+                      : returnMode
+                      ? "Kembali ke Tujuan Awal"
+                      : "Lanjutkan Pulang"}
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"
@@ -1243,7 +1250,7 @@ export function LiveRadarTab({
         currentUserId={currentUserId}
         meHeadingDeg={liveMeFix?.heading ?? null}
         meAccuracyMeters={liveMeFix?.accuracy ?? null}
-        destination={destinationProp}
+        destination={isCompleted ? null : destinationProp}
         isRoadCaptain={isRoadCaptain}
         pickDestinationMode={pickMode !== "none"}
         pickModePrompt={
