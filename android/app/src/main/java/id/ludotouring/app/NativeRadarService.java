@@ -246,10 +246,10 @@ public class NativeRadarService extends Service {
     }
 
     private long getAdaptiveIntervalMs() {
-        if (!isScreenInteractive()) {
-            return 5000L;
-        }
         float speedKmh = lastSpeedMps * 3.6f;
+        if (!isScreenInteractive()) {
+            return speedKmh < 3f ? 15000L : 5000L;
+        }
         if (speedKmh > 15f) {
             return 2000L;
         }

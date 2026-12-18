@@ -131,6 +131,9 @@ export function LiveRadarTab({
   const coordsRef = useRef<GpsFixSample | null>(null);
   const watchStartedAtRef = useRef<number>(Date.now());
   const lastPushAtRef = useRef<number>(0);
+  const lastSentCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const lastPatchAtRef = useRef<number>(0);
+  const knownParticipantIdsRef = useRef<Set<number>>(new Set());
   const [isAppVisible, setIsAppVisible] = useState<boolean>(
     typeof document === "undefined" ? true : document.visibilityState === "visible"
   );
@@ -376,16 +379,45 @@ export function LiveRadarTab({
     [participants]
   );
 
-  const fetchRadarParticipants = useCallback(async () => {
+  useEffect(() => {
+    for (const p of participants) {
+      knownParticipantIdsRef.current.add(p.user_id);
+    }
+  }, [participants]);
+
+  const fetchRadarParticipants = useCallback(async (withAvatars = false) => {
     try {
-      const res = await fetch(`/api/tours/${tourId}/radar`, {
+      const url = withAvatars
+        ? `/api/tours/${tourId}/radar?avatars=1`
+        : `/api/tours/${tourId}/radar`;
+      const res = await fetch(url, {
         cache: "no-store",
       });
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data?.participants)) {
-        onParticipantsSynced(data.participants);
+        const incoming = data.participants as ParticipantItem[];
+        const hasNewUnknownMember =
+          !withAvatars &&
+          data?.avatars_omitted &&
+          incoming.some((p) => !knownParticipantIdsRef.current.has(p.user_id));
+
+        for (const p of incoming) {
+          knownParticipantIdsRef.current.add(p.user_id);
+        }
+        onParticipantsSynced(incoming);
         setLastSyncAt(new Date().toISOString());
+
+        if (hasNewUnknownMember) {
+          void fetch(`/api/tours/${tourId}/radar?avatars=1`, { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((fullData) => {
+              if (Array.isArray(fullData?.participants)) {
+                onParticipantsSynced(fullData.participants as ParticipantItem[]);
+              }
+            })
+            .catch(() => undefined);
+        }
       }
       if (data?.tour_target) {
         onTourTargetUpdated?.(data.tour_target as TourTargetPatch);
@@ -537,16 +569,34 @@ export function LiveRadarTab({
     setSyncing(true);
     try {
       const coords = await getBrowserCoords();
-      if (coords) {
+      const prevSent = lastSentCoordsRef.current;
+      const movedEnough =
+        !prevSent ||
+        !coords ||
+        Math.abs(coords.lat - prevSent.lat) >= 0.000045 ||
+        Math.abs(coords.lng - prevSent.lng) >= 0.000045;
+      const keepAliveDue = nowMs - lastPatchAtRef.current >= 15_000;
+
+      if (coords && (force || movedEnough || keepAliveDue)) {
         const res = await fetch(`/api/tours/${tourId}/radar`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ lat: coords.lat, lng: coords.lng }),
         });
         if (res.ok) {
+          lastSentCoordsRef.current = { lat: coords.lat, lng: coords.lng };
+          lastPatchAtRef.current = Date.now();
+          if (typeof window !== "undefined") {
+            (window as Window & { __ludoRadarTabLastPushAt?: number }).__ludoRadarTabLastPushAt =
+              Date.now();
+          }
           await fetchRadarParticipants();
         }
       } else {
+        if (typeof window !== "undefined" && coords) {
+          (window as Window & { __ludoRadarTabLastPushAt?: number }).__ludoRadarTabLastPushAt =
+            Date.now();
+        }
         await fetchRadarParticipants();
       }
     } finally {

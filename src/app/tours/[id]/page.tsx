@@ -408,7 +408,26 @@ export default function TourDetailPage() {
     (nextParticipants: ParticipantItem[]) => {
       setDetail((prev) => {
         if (!prev) return prev;
-        const next = { ...prev, participants: nextParticipants };
+        const avatarByUserId = new Map<
+          number,
+          { avatar_url: string | null; tandem_partner_avatar: string | null }
+        >();
+        for (const existing of prev.participants) {
+          avatarByUserId.set(existing.user_id, {
+            avatar_url: existing.avatar_url ?? null,
+            tandem_partner_avatar: existing.tandem_partner_avatar ?? null,
+          });
+        }
+        const mergedParticipants = nextParticipants.map((item) => {
+          const cached = avatarByUserId.get(item.user_id);
+          return {
+            ...item,
+            avatar_url: item.avatar_url ?? cached?.avatar_url ?? null,
+            tandem_partner_avatar:
+              item.tandem_partner_avatar ?? cached?.tandem_partner_avatar ?? null,
+          };
+        });
+        const next = { ...prev, participants: mergedParticipants };
         setCached(`tour:${tourId}`, next);
         return next;
       });

@@ -17,7 +17,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _req: Request,
+  req: Request,
   { params }: { params: { id: string } }
 ) {
   try {
@@ -42,9 +42,15 @@ export async function GET(
       );
     }
 
-    const { approved } = await loadTourParticipantsDetailed(tourId);
+    const { searchParams } = new URL(req.url);
+    const includeAvatars = searchParams.get("avatars") === "1";
+
+    const { approved } = await loadTourParticipantsDetailed(tourId, {
+      includeAvatars,
+    });
     return NextResponse.json({
       participants: approved,
+      avatars_omitted: !includeAvatars,
       tour_target: {
         status: access.tour.status,
         destination: access.tour.destination,

@@ -892,6 +892,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let reconnectAttempt = 0;
     let nextReconnectAt = 0;
     let lastKeepAliveAt = 0;
+    let lastSentCoords: { lat: number; lng: number } | null = null;
+
+    const isLiveRadarTabHandlingSync = () => {
+      const lastTabPush =
+        (window as Window & { __ludoRadarTabLastPushAt?: number }).__ludoRadarTabLastPushAt ?? 0;
+      return (
+        window.location.pathname.startsWith("/tours/") &&
+        document.visibilityState === "visible" &&
+        Date.now() - lastTabPush < 10_000
+      );
+    };
 
     const flushOfflineWebPoints = async (): Promise<boolean> => {
       if (typeof navigator !== "undefined" && !navigator.onLine) return false;
@@ -920,7 +931,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const sendKeepAlivePing = async () => {
       const nowMs = Date.now();
-      if (nowMs - lastKeepAliveAt < 12_000) return;
+      if (nowMs - lastKeepAliveAt < 15_000) return;
+      if (isLiveRadarTabHandlingSync()) return;
       if (typeof navigator !== "undefined" && !navigator.onLine) return;
       lastKeepAliveAt = nowMs;
       try {
@@ -946,11 +958,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const sendHeartbeat = async (lat: number, lng: number, useKeepalive = false) => {
       const nowMs = Date.now();
+      if (!useKeepalive && isLiveRadarTabHandlingSync()) return;
       if (!useKeepalive && nowMs < nextReconnectAt) {
         enqueueOfflineWebPoint(lat, lng, nowMs);
         return;
       }
-      const adaptiveMinMs = getAdaptiveRadarIntervalMs(latestCoordsRef.current?.speedMps);
+      const movedEnough =
+        !lastSentCoords ||
+        Math.abs(lat - lastSentCoords.lat) >= 0.000045 ||
+        Math.abs(lng - lastSentCoords.lng) >= 0.000045;
+      const adaptiveMinMs = movedEnough
+        ? getAdaptiveRadarIntervalMs(latestCoordsRef.current?.speedMps)
+        : 15_000;
       if (!useKeepalive && nowMs - lastSentAtRef.current < adaptiveMinMs) return;
       lastSentAtRef.current = nowMs;
       const isTourMapPath = window.location.pathname.startsWith("/tours/");
@@ -996,6 +1015,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             reconnectAttempt = 0;
             nextReconnectAt = 0;
             lastKeepAliveAt = Date.now();
+            lastSentCoords = { lat, lng };
             setLastHeartbeatAt(new Date().toISOString());
             setRadarGpsState("Terhubung");
             return;

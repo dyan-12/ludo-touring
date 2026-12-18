@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "@/db";
 import {
@@ -91,7 +91,11 @@ export async function getTourAccessContext(tourId: number, user: SafeUser) {
   };
 }
 
-export async function loadTourParticipantsDetailed(tourId: number) {
+export async function loadTourParticipantsDetailed(
+  tourId: number,
+  options?: { includeAvatars?: boolean }
+) {
+  const includeAvatars = options?.includeAvatars !== false;
   const db = getDb();
   const rows = await db
     .select({
@@ -113,7 +117,7 @@ export async function loadTourParticipantsDetailed(tourId: number) {
       motor_type: users.motor_type,
       plate_number: users.plate_number,
       phone: users.phone,
-      avatar_url: users.avatar_url,
+      avatar_url: includeAvatars ? users.avatar_url : sql<string | null>`null`,
       last_seen_at: users.last_seen_at,
       last_map_at: users.last_map_at,
       user_lat: users.lat,
@@ -134,7 +138,7 @@ export async function loadTourParticipantsDetailed(tourId: number) {
       name: users.name,
       motor_type: users.motor_type,
       plate_number: users.plate_number,
-      avatar_url: users.avatar_url,
+      avatar_url: includeAvatars ? users.avatar_url : sql<string | null>`null`,
       lat: users.lat,
       lng: users.lng,
       last_seen_at: users.last_seen_at,
@@ -330,7 +334,9 @@ export async function loadTourParticipantsDetailed(tourId: number) {
 
 export async function loadTourFinance(tourId: number) {
   const db = getDb();
-  const { approved } = await loadTourParticipantsDetailed(tourId);
+  const { approved } = await loadTourParticipantsDetailed(tourId, {
+    includeAvatars: false,
+  });
 
   const expenseRows = await db
     .select({

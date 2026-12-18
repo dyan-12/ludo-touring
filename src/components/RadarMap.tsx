@@ -427,8 +427,8 @@ function LeafletMapCanvas({
     const tileLayer = L.tileLayer(GOOGLE_TILE_MODES.standard.url, {
       subdomains: ["0", "1", "2", "3"],
       maxZoom: 20,
-      keepBuffer: 4,
-      updateWhenIdle: false,
+      keepBuffer: 2,
+      updateWhenIdle: true,
     }).addTo(map);
     tileLayerRef.current = tileLayer;
 
