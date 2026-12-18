@@ -288,6 +288,7 @@ export default function TourDetailPage() {
         "success"
       );
       if (nextStatus === "completed") {
+        setActiveTab((prev) => (prev === "radar" ? "participants" : prev));
         setTripReportModalOpen(true);
         void loadDetail(true);
       }
@@ -764,9 +765,16 @@ export default function TourDetailPage() {
 
         <button
           type="button"
-          onClick={() => setActiveTab("radar")}
-          className={`flex items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-xs font-bold transition sm:text-sm ${
-            activeTab === "radar"
+          disabled={tour.status === "completed"}
+          onClick={() => {
+            if (tour.status !== "completed") {
+              setActiveTab("radar");
+            }
+          }}
+          className={`flex items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-xs font-bold transition sm:text-sm disabled:cursor-not-allowed disabled:opacity-45 ${
+            tour.status === "completed"
+              ? "bg-obsidian-950 text-zinc-500"
+              : activeTab === "radar"
               ? "bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-glow"
               : sosCount > 0
               ? "bg-red-500/15 text-red-300 hover:bg-red-500/25"
@@ -774,8 +782,8 @@ export default function TourDetailPage() {
           }`}
         >
           <Radio className="h-4 w-4 shrink-0" />
-          <span>Live Radar</span>
-          {sosCount > 0 && (
+          <span>{tour.status === "completed" ? "Radar Ditutup" : "Live Radar"}</span>
+          {tour.status !== "completed" && sosCount > 0 && (
             <span className="rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
               {sosCount}
             </span>
@@ -831,6 +839,7 @@ export default function TourDetailPage() {
           onParticipantsSynced={handleParticipantsSynced}
           onTourTargetUpdated={handleTourTargetUpdated}
           onTripFinished={() => {
+            setActiveTab("participants");
             setTripReportModalOpen(true);
             void loadDetail(true);
           }}

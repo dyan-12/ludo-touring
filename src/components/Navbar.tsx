@@ -182,19 +182,11 @@ export function Navbar() {
             )}
           </nav>
 
-          {/* Mobile Right Controls: Clock + Overflow Menu */}
+          {/* Mobile Right Controls: Clock only (Menu drawer sudah ada di tombol Lainnya kanan bawah) */}
           <div className="flex items-center gap-1.5 md:hidden">
             <div className="sm:hidden">
               <DeviceClock compact />
             </div>
-            <button
-              type="button"
-              onClick={() => setDrawerOpen((prev) => !prev)}
-              aria-label="Menu lainnya"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-800 bg-obsidian-900 text-zinc-200 transition hover:border-orange-500/50 hover:text-orange-400"
-            >
-              {drawerOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
-            </button>
           </div>
         </div>
       </header>

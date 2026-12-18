@@ -729,14 +729,17 @@ export function LiveRadarTab({
     let watchId: number | null = null;
     let nativeLocHandle: { remove: () => Promise<void> | void } | null = null;
 
-    // Pastikan background GPS Native APK aktif saat tab Live Radar dibuka
+    // Pastikan background GPS Native APK aktif saat tab Live Radar dibuka (kecuali dihentikan manual atau touring selesai)
     const nativeRadar = getNativeRadarPlugin();
-    if (isJoined && nativeRadar && user?.tracking_token) {
-      if (!radarAlwaysOn) {
-        setRadarAlwaysOn(true);
-      }
+    if (!isCompleted && isJoined && nativeRadar && user?.tracking_token) {
       void nativeRadar.getPermissionStatus().then((st) => {
-        if (!st.serviceRunning && st.fineLocation && !st.stoppedManually) {
+        if (st.stoppedManually) {
+          if (radarAlwaysOn) {
+            setRadarAlwaysOn(false);
+          }
+          return;
+        }
+        if (radarAlwaysOn && !st.serviceRunning && st.fineLocation) {
           void nativeRadar.startTracking({
             trackingToken: user.tracking_token!,
             serverUrl: window.location.origin,
@@ -876,6 +879,7 @@ export function LiveRadarTab({
   }, [
     radarActive,
     isJoined,
+    isCompleted,
     isAppVisible,
     user?.tracking_token,
     radarAlwaysOn,

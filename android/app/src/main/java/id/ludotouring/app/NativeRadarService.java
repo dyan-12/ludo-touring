@@ -78,6 +78,11 @@ public class NativeRadarService extends Service {
     public static volatile boolean isRunning = false;
     private static volatile NativeRadarService activeInstance = null;
     private static volatile NativeLocationListener externalLocationListener = null;
+    private static volatile ServiceStopListener externalStopListener = null;
+
+    public interface ServiceStopListener {
+        void onServiceStopped(boolean manual);
+    }
 
     private LocationManager locationManager;
     private FusedLocationProviderClient fusedLocationClient;
@@ -110,6 +115,10 @@ public class NativeRadarService extends Service {
 
     public static void setExternalLocationListener(NativeLocationListener listener) {
         externalLocationListener = listener;
+    }
+
+    public static void setServiceStopListener(ServiceStopListener listener) {
+        externalStopListener = listener;
     }
 
     public static NativeFixSnapshot getLatestFixSnapshot(Context ctx) {
@@ -405,6 +414,10 @@ public class NativeRadarService extends Service {
             cancelDozeWakeAlarm();
             RadarWatchdogWorker.cancel(this);
             stopSelfCleanly();
+            ServiceStopListener stopListener = externalStopListener;
+            if (stopListener != null) {
+                stopListener.onServiceStopped(manual);
+            }
             return START_NOT_STICKY;
         }
 

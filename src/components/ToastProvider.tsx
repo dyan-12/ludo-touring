@@ -428,7 +428,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        setRadarAlwaysOn(true);
         if (user?.tracking_token && status.fineLocation) {
           await nativeRadar.startTracking({
             trackingToken: user.tracking_token,
@@ -439,6 +438,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
           setRadarGpsState("Background APK (Native)");
         }
+        setRadarAlwaysOn(true);
         showToast("Live Radar Background diaktifkan!", "success");
         return true;
       } catch {
@@ -941,7 +941,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (nativeRadar) {
       let stopped = false;
       let nativeLocHandle: { remove: () => Promise<void> | void } | null = null;
+      let nativeStopHandle: { remove: () => Promise<void> | void } | null = null;
       const watchStartedAt = Date.now();
+      let initStartedAt = Date.now();
 
       const acceptSample = (
         rawLat: number,
@@ -991,6 +993,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 void h?.remove?.();
               } else {
                 nativeLocHandle = h ?? null;
+              }
+            })
+            .catch(() => undefined);
+
+          const maybeStopHandle = nativeRadar.addListener("nativeRadarStopped", () => {
+            if (stopped) return;
+            setRadarAlwaysOn(false);
+            setRadarGpsState("Radar Diakhiri");
+          });
+          void Promise.resolve(maybeStopHandle)
+            .then((h) => {
+              if (stopped) {
+                void h?.remove?.();
+              } else {
+                nativeStopHandle = h ?? null;
               }
             })
             .catch(() => undefined);
@@ -1099,6 +1116,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               lng: latestCoordsRef.current?.lng,
               accuracy: latestCoordsRef.current?.accuracy,
             });
+            initStartedAt = Date.now();
             setRadarGpsState("Background APK (Native)");
           } else if (!status.fineLocation) {
             setRadarGpsState("Butuh Izin Lokasi APK");
@@ -1110,59 +1128,78 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       void initNativeRadar();
 
+      const syncNativeStopState = async (allowPrompt: boolean) => {
+        if (stopped) return;
+        const st = await refreshApkPermissions();
+        if (!st || stopped) return;
+        if (st.stoppedManually) {
+          setRadarAlwaysOn(false);
+          setRadarGpsState("Radar Diakhiri");
+          return;
+        }
+        if (allowPrompt && st.notificationTapped) {
+          const wantStop = await confirmAction({
+            title: "Akhiri Radar Touring?",
+            description:
+              "Tekan 'Akhiri Radar Touring' untuk menghentikan pelacakan GPS & peta di latar belakang.",
+            confirmLabel: "Akhiri Radar Touring",
+            cancelLabel: "Tetap Aktif",
+            danger: true,
+          });
+          if (wantStop) {
+            setRadarAlwaysOn(false);
+            await nativeRadar.stopTracking({ manual: true });
+            setRadarGpsState("Radar Diakhiri");
+            return;
+          }
+        }
+        if (
+          st.fineLocation &&
+          !st.serviceRunning &&
+          Date.now() - initStartedAt > 4000
+        ) {
+          // Jika service native berhenti dari notifikasi ('Akhiri Radar Touring'), otomatis nonaktifkan tombol Live Radar Background
+          setRadarAlwaysOn(false);
+          setRadarGpsState("Radar Diakhiri");
+        }
+      };
+
       const syncOnVisible = () => {
         if (document.visibilityState === "hidden") {
           flushOnScreenHide();
           return;
         }
         if (document.visibilityState === "visible") {
-          void refreshApkPermissions().then(async (st) => {
-            if (!st) return;
-            if (st.notificationTapped) {
-              const wantStop = await confirmAction({
-                title: "Akhiri Radar Touring?",
-                description:
-                  "Tekan 'Akhiri Radar Touring' untuk menghentikan pelacakan GPS & peta di latar belakang.",
-                confirmLabel: "Akhiri Radar Touring",
-                cancelLabel: "Tetap Aktif",
-                danger: true,
-              });
-              if (wantStop) {
-                setRadarAlwaysOn(false);
-                await nativeRadar.stopTracking({ manual: true });
-                setRadarGpsState("Radar Diakhiri");
-                return;
-              }
-            }
-            if (st.stoppedManually) {
-              setRadarAlwaysOn(false);
-              setRadarGpsState("Radar Diakhiri");
-              return;
-            }
-            if (st.fineLocation && !st.serviceRunning && radarAlwaysOn && user.tracking_token) {
-              await nativeRadar.startTracking({
-                trackingToken: user.tracking_token,
-                serverUrl: window.location.origin,
-                lat: latestCoordsRef.current?.lat,
-                lng: latestCoordsRef.current?.lng,
-                accuracy: latestCoordsRef.current?.accuracy,
-              });
-              setRadarGpsState("Background APK (Native)");
-            }
-          });
+          void syncNativeStopState(true);
         }
       };
+      const syncOnFocus = () => {
+        if (document.visibilityState === "visible") {
+          void syncNativeStopState(false);
+        }
+      };
+      // Sinkronisasi IPC lokal ringan setiap 2 detik saat layar aktif agar klik "Akhiri Radar Touring" langsung menonaktifkan tombol Hentikan Live Radar
+      const nativeStateSyncTimer = setInterval(() => {
+        if (document.visibilityState === "visible") {
+          void syncNativeStopState(false);
+        }
+      }, 2000);
+
       document.addEventListener("visibilitychange", syncOnVisible);
+      window.addEventListener("focus", syncOnFocus);
       window.addEventListener("pagehide", flushOnScreenHide);
 
       return () => {
         stopped = true;
+        clearInterval(nativeStateSyncTimer);
         try {
           void nativeLocHandle?.remove?.();
+          void nativeStopHandle?.remove?.();
         } catch {
           // Abaikan
         }
         document.removeEventListener("visibilitychange", syncOnVisible);
+        window.removeEventListener("focus", syncOnFocus);
         window.removeEventListener("pagehide", flushOnScreenHide);
       };
     }

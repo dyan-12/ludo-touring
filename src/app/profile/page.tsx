@@ -90,8 +90,10 @@ export default function ProfilePage() {
   };
 
   useEffect(() => {
-    void loadDiagLogs();
-  }, []);
+    if (user?.role === "admin") {
+      void loadDiagLogs();
+    }
+  }, [user?.role]);
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -662,8 +664,9 @@ export default function ProfilePage() {
             </div>
           )}
 
-          {/* Log Diagnostik Penyebab Layar Mati / Auto-Reconnect */}
-          <div className="mt-3 rounded-xl border border-zinc-800 bg-obsidian-900 p-3">
+          {/* Log Diagnostik Penyebab Layar Mati / Auto-Reconnect (Khusus Admin) */}
+          {user.role === "admin" && (
+            <div className="mt-3 rounded-xl border border-zinc-800 bg-obsidian-900 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-bold text-zinc-200">
@@ -727,9 +730,11 @@ export default function ProfilePage() {
               </div>
             )}
           </div>
+          )}
         </div>
 
-        {/* iPhone Section (Opsi 2: OwnTracks / Traccar Client) */}
+        {/* iPhone Section (Opsi 2: OwnTracks / Traccar Client - Khusus Admin) */}
+        {user.role === "admin" && (
         <div className="mt-3 rounded-2xl border border-zinc-800 bg-obsidian-950 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -858,6 +863,7 @@ export default function ProfilePage() {
             </p>
           )}
         </div>
+        )}
       </div>
     </div>
   );

@@ -80,11 +80,17 @@ public class NativeRadarPlugin extends Plugin {
             data.put("provider", provider != null ? provider : "native");
             notifyListeners("nativeLocationUpdate", data);
         });
+        NativeRadarService.setServiceStopListener((manual) -> {
+            JSObject data = new JSObject();
+            data.put("manual", manual);
+            notifyListeners("nativeRadarStopped", data);
+        });
     }
 
     @Override
     protected void handleOnDestroy() {
         NativeRadarService.setExternalLocationListener(null);
+        NativeRadarService.setServiceStopListener(null);
         super.handleOnDestroy();
     }
 

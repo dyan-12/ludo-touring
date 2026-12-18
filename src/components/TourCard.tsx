@@ -186,7 +186,9 @@ export function TourCard({
               prefetch={true}
               className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-obsidian-800 px-3 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700 sm:text-sm"
             >
-              <span>Buka Radar &amp; Detail</span>
+              <span>
+                {tour.status === "completed" ? "Detail Perjalanan" : "Buka Radar & Detail"}
+              </span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           ) : (
