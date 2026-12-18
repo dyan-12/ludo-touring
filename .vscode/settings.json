@@ -1,3 +1,7 @@
 {
-    "java.configuration.updateBuildConfiguration": "interactive"
+    "java.configuration.updateBuildConfiguration": "automatic",
+    "gradle.autoDetect": "off",
+    "gradle.nestedProjects": false,
+    "java.gradle.buildServer.enabled": "off",
+    "java.import.gradle.enabled": false
 }

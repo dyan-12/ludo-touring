@@ -73,3 +73,11 @@ export function parseCoordinate(
   if (!Number.isFinite(num) || num < min || num > max) return null;
   return Number(num.toFixed(6));
 }
+
+export function isNonZeroCoordinatePair(
+  lat: number | null,
+  lng: number | null
+): boolean {
+  if (lat === null || lng === null) return false;
+  return !(Math.abs(lat) < 0.00001 && Math.abs(lng) < 0.00001);
+}

@@ -11,7 +11,7 @@ export async function POST() {
     const currentUser = await getCurrentUser();
     if (currentUser) {
       const db = getDb();
-      const offlineAt = new Date(Date.now() - 10 * 60 * 1000);
+      const offlineAt = new Date(Date.now() - 60 * 60 * 1000);
       await db
         .update(users)
         .set({ last_seen_at: null, last_map_at: null })

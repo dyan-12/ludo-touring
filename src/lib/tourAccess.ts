@@ -12,7 +12,7 @@ import {
 import type { SafeUser } from "./auth";
 import { calculateSettlement } from "./settlements";
 
-const ONLINE_WINDOW_MS = 180 * 1000;
+export const ONLINE_WINDOW_MS = 15 * 60 * 1000;
 
 export function isParticipantOnline(params: {
   last_seen_at: Date | string | null;

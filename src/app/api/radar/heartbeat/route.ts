@@ -3,8 +3,8 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { recordUserRadarLocation } from "@/lib/radarSync";
-import { cleanText, parseCoordinate } from "@/lib/validators";
+import { recordUserRadarKeepAlive, recordUserRadarLocation } from "@/lib/radarSync";
+import { cleanText, isNonZeroCoordinatePair, parseCoordinate } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
@@ -15,11 +15,39 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const lat = parseCoordinate(body?.lat, -90, 90);
-    const lng = parseCoordinate(body?.lng, -180, 180);
+    const rawLat = parseCoordinate(body?.lat, -90, 90);
+    const rawLng = parseCoordinate(body?.lng, -180, 180);
+    const validPair = isNonZeroCoordinatePair(rawLat, rawLng);
+    let lat = validPair ? rawLat : null;
+    let lng = validPair ? rawLng : null;
     const mapOpen = Boolean(body?.map_open);
+    const keepAlive = Boolean(body?.keep_alive);
 
-    if (lat === null || lng === null) {
+    let flushedCount = 0;
+    if (Array.isArray(body?.points) && body.points.length > 0) {
+      const validPoints: Array<{ lat: number; lng: number; ts: number }> = [];
+      for (const item of body.points.slice(0, 100)) {
+        const pLat = parseCoordinate(item?.lat, -90, 90);
+        const pLng = parseCoordinate(item?.lng, -180, 180);
+        if (pLat !== null && pLng !== null && isNonZeroCoordinatePair(pLat, pLng)) {
+          const tsNum = Number(item?.ts ?? 0);
+          validPoints.push({
+            lat: pLat,
+            lng: pLng,
+            ts: Number.isFinite(tsNum) && tsNum > 0 ? tsNum : 0,
+          });
+        }
+      }
+      if (validPoints.length > 0) {
+        validPoints.sort((a, b) => a.ts - b.ts);
+        const newest = validPoints[validPoints.length - 1];
+        lat = newest.lat;
+        lng = newest.lng;
+        flushedCount = validPoints.length;
+      }
+    }
+
+    if ((lat === null || lng === null) && !keepAlive) {
       return NextResponse.json(
         { error: "Koordinat GPS tidak valid." },
         { status: 400 }
@@ -50,16 +78,23 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, updated: 0 }, { status: 401 });
     }
 
-    const result = await recordUserRadarLocation({
-      userId,
-      lat,
-      lng,
-      mapOpen,
-    });
+    const result =
+      lat !== null && lng !== null
+        ? await recordUserRadarLocation({
+            userId,
+            lat,
+            lng,
+            mapOpen,
+          })
+        : await recordUserRadarKeepAlive({
+            userId,
+            mapOpen,
+          });
 
     return NextResponse.json({
       ok: true,
       updated: result.updated,
+      flushed: flushedCount,
       synced_at: result.syncedAt,
     });
   } catch (error) {

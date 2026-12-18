@@ -2,11 +2,14 @@ package id.ludotouring.app;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.AlarmManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
@@ -15,6 +18,7 @@ import android.provider.Settings;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -23,6 +27,13 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import com.google.android.gms.common.api.ResolvableApiException;
+import com.google.android.gms.location.FusedLocationProviderClient;
+import com.google.android.gms.location.LocationRequest;
+import com.google.android.gms.location.LocationServices;
+import com.google.android.gms.location.LocationSettingsRequest;
+import com.google.android.gms.location.Priority;
+import com.google.android.gms.location.SettingsClient;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -57,6 +68,26 @@ import java.net.URL;
 public class NativeRadarPlugin extends Plugin {
     private volatile boolean updateDownloading = false;
 
+    @Override
+    public void load() {
+        super.load();
+        NativeRadarService.setExternalLocationListener((lat, lng, accuracy, fixTimeMs, provider) -> {
+            JSObject data = new JSObject();
+            data.put("lat", lat);
+            data.put("lng", lng);
+            data.put("accuracy", accuracy);
+            data.put("updatedAt", fixTimeMs);
+            data.put("provider", provider != null ? provider : "native");
+            notifyListeners("nativeLocationUpdate", data);
+        });
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        NativeRadarService.setExternalLocationListener(null);
+        super.handleOnDestroy();
+    }
+
     private JSObject buildStatusObject() {
         Context ctx = getContext();
         boolean fine = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION)
@@ -74,9 +105,29 @@ public class NativeRadarPlugin extends Plugin {
             ignoringBattery = pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
         }
 
+        boolean canScheduleExactAlarms = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            canScheduleExactAlarms = am != null && am.canScheduleExactAlarms();
+        }
+
         boolean canInstallPackages = true;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             canInstallPackages = ctx.getPackageManager().canRequestPackageInstalls();
+        }
+
+        boolean locationEnabled = false;
+        try {
+            LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+            if (lm != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    locationEnabled = lm.isLocationEnabled();
+                } else {
+                    locationEnabled = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                            || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+                }
+            }
+        } catch (Exception ignored) {
         }
 
         SharedPreferences prefs = ctx.getSharedPreferences(NativeRadarService.PREFS_NAME, Context.MODE_PRIVATE);
@@ -99,7 +150,9 @@ public class NativeRadarPlugin extends Plugin {
         res.put("fineLocation", fine);
         res.put("backgroundLocation", bg);
         res.put("notifications", notif);
+        res.put("locationEnabled", locationEnabled);
         res.put("ignoringBatteryOptimizations", ignoringBattery);
+        res.put("canScheduleExactAlarms", canScheduleExactAlarms);
         res.put("canInstallPackages", canInstallPackages);
         res.put("serviceRunning", NativeRadarService.isRunning);
         res.put("stoppedManually", stoppedManually);
@@ -108,6 +161,135 @@ public class NativeRadarPlugin extends Plugin {
         res.put("versionCode", versionCode);
         res.put("versionName", versionName);
         return res;
+    }
+
+    @PluginMethod
+    public void getCurrentLocation(PluginCall call) {
+        Context ctx = getContext();
+        boolean hasFine = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean hasCoarse = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        if (!hasFine && !hasCoarse) {
+            JSObject res = new JSObject();
+            res.put("available", false);
+            res.put("reason", "LOCATION_PERMISSION_REQUIRED");
+            call.resolve(res);
+            return;
+        }
+
+        NativeRadarService.NativeFixSnapshot snapshot = NativeRadarService.getLatestFixSnapshot(ctx);
+        if (snapshot != null
+                && (System.currentTimeMillis() - snapshot.updatedAtMs) <= 5000L
+                && snapshot.accuracy <= 65f) {
+            JSObject res = new JSObject();
+            res.put("available", true);
+            res.put("lat", snapshot.lat);
+            res.put("lng", snapshot.lng);
+            res.put("accuracy", snapshot.accuracy);
+            res.put("updatedAt", snapshot.updatedAtMs);
+            res.put("provider", snapshot.provider);
+            call.resolve(res);
+            return;
+        }
+
+        try {
+            FusedLocationProviderClient fused = LocationServices.getFusedLocationProviderClient(ctx);
+            fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                    .addOnSuccessListener(loc -> {
+                        if (loc != null
+                                && loc.hasAccuracy()
+                                && loc.getAccuracy() <= 150f
+                                && !(Math.abs(loc.getLatitude()) < 0.00001 && Math.abs(loc.getLongitude()) < 0.00001)) {
+                            double lat = Math.round(loc.getLatitude() * 1_000_000.0) / 1_000_000.0;
+                            double lng = Math.round(loc.getLongitude() * 1_000_000.0) / 1_000_000.0;
+                            float acc = loc.getAccuracy();
+                            NativeRadarService.syncExternalCoordinates(ctx, lat, lng, acc);
+                            JSObject res = new JSObject();
+                            res.put("available", true);
+                            res.put("lat", lat);
+                            res.put("lng", lng);
+                            res.put("accuracy", acc);
+                            res.put("updatedAt", System.currentTimeMillis());
+                            res.put("provider", loc.getProvider() != null ? loc.getProvider() : "fused");
+                            call.resolve(res);
+                            return;
+                        }
+                        resolveWithFallbackSnapshot(ctx, call, snapshot);
+                    })
+                    .addOnFailureListener(err -> resolveWithFallbackSnapshot(ctx, call, snapshot));
+        } catch (Throwable ignored) {
+            resolveWithFallbackSnapshot(ctx, call, snapshot);
+        }
+    }
+
+    private void resolveWithFallbackSnapshot(
+            Context ctx,
+            PluginCall call,
+            NativeRadarService.NativeFixSnapshot snapshot
+    ) {
+        if (snapshot != null && snapshot.accuracy <= 150f) {
+            JSObject res = new JSObject();
+            res.put("available", true);
+            res.put("lat", snapshot.lat);
+            res.put("lng", snapshot.lng);
+            res.put("accuracy", snapshot.accuracy);
+            res.put("updatedAt", snapshot.updatedAtMs);
+            res.put("provider", snapshot.provider);
+            call.resolve(res);
+            return;
+        }
+        try {
+            LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+            if (lm != null && ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED) {
+                Location gps = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+                if (gps != null
+                        && gps.hasAccuracy()
+                        && gps.getAccuracy() <= 120f
+                        && (System.currentTimeMillis() - gps.getTime()) <= 45_000L
+                        && !(Math.abs(gps.getLatitude()) < 0.00001 && Math.abs(gps.getLongitude()) < 0.00001)) {
+                    double lat = Math.round(gps.getLatitude() * 1_000_000.0) / 1_000_000.0;
+                    double lng = Math.round(gps.getLongitude() * 1_000_000.0) / 1_000_000.0;
+                    JSObject res = new JSObject();
+                    res.put("available", true);
+                    res.put("lat", lat);
+                    res.put("lng", lng);
+                    res.put("accuracy", gps.getAccuracy());
+                    res.put("updatedAt", System.currentTimeMillis());
+                    res.put("provider", "gps");
+                    call.resolve(res);
+                    return;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        JSObject res = new JSObject();
+        res.put("available", false);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void getDiagnosticLogs(PluginCall call) {
+        Context ctx = getContext();
+        JSObject res = new JSObject();
+        JSArray arr = new JSArray();
+        for (String line : RadarHeartbeatSender.getDiagnosticLogs(ctx)) {
+            arr.put(line);
+        }
+        res.put("logs", arr);
+        res.put("lastSuccessAt", RadarHeartbeatSender.getLastSuccessMs(ctx));
+        res.put("lastError", RadarHeartbeatSender.getLastError(ctx));
+        res.put("serviceRunning", NativeRadarService.isRunning);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void clearDiagnosticLogs(PluginCall call) {
+        RadarHeartbeatSender.clearDiagnosticLogs(getContext());
+        JSObject res = new JSObject();
+        res.put("cleared", true);
+        call.resolve(res);
     }
 
     @PluginMethod
@@ -260,6 +442,9 @@ public class NativeRadarPlugin extends Plugin {
     public void startTracking(PluginCall call) {
         String token = call.getString("trackingToken", "");
         String serverUrl = call.getString("serverUrl", "https://ludo-touring.vercel.app");
+        Double initLat = call.getDouble("lat");
+        Double initLng = call.getDouble("lng");
+        Double initAcc = call.getDouble("accuracy");
 
         if (token == null || token.trim().isEmpty()) {
             call.reject("Tracking token kosong.");
@@ -267,6 +452,14 @@ public class NativeRadarPlugin extends Plugin {
         }
 
         Context ctx = getContext();
+        if (initLat != null && initLng != null
+                && !Double.isNaN(initLat) && !Double.isNaN(initLng)
+                && initLat >= -90.0 && initLat <= 90.0
+                && initLng >= -180.0 && initLng <= 180.0) {
+            float accVal = (initAcc != null && !Double.isNaN(initAcc) && initAcc > 0) ? initAcc.floatValue() : 150f;
+            NativeRadarService.syncExternalCoordinates(ctx, initLat, initLng, accVal);
+        }
+
         boolean hasFine = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION)
                 == PackageManager.PERMISSION_GRANTED;
         boolean hasCoarse = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -296,22 +489,80 @@ public class NativeRadarPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void syncCoordinates(PluginCall call) {
+        Double lat = call.getDouble("lat");
+        Double lng = call.getDouble("lng");
+        Double acc = call.getDouble("accuracy");
+        if (lat == null || lng == null
+                || Double.isNaN(lat) || Double.isNaN(lng)
+                || lat < -90.0 || lat > 90.0
+                || lng < -180.0 || lng > 180.0) {
+            JSObject res = new JSObject();
+            res.put("synced", false);
+            call.resolve(res);
+            return;
+        }
+        float accVal = (acc != null && !Double.isNaN(acc) && acc > 0) ? acc.floatValue() : 150f;
+        NativeRadarService.syncExternalCoordinates(getContext(), lat, lng, accVal);
+        JSObject res = new JSObject();
+        res.put("synced", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
     public void stopTracking(PluginCall call) {
         Context ctx = getContext();
+        boolean manual = Boolean.TRUE.equals(call.getBoolean("manual", true));
         try {
             SharedPreferences prefs = ctx.getSharedPreferences(NativeRadarService.PREFS_NAME, Context.MODE_PRIVATE);
             prefs.edit()
                     .putBoolean("enabled", false)
-                    .putBoolean("stopped_manually", true)
+                    .putBoolean("stopped_manually", manual)
                     .apply();
+            RadarHeartbeatSender.cancelDozeWakeAlarm(ctx);
+            RadarWatchdogWorker.cancel(ctx);
             Intent intent = new Intent(ctx, NativeRadarService.class);
             intent.setAction(NativeRadarService.ACTION_STOP);
+            intent.putExtra("manual", manual);
             ctx.startService(intent);
         } catch (Exception ignored) {
         }
         JSObject res = new JSObject();
         res.put("stopped", true);
         call.resolve(res);
+    }
+
+    @PluginMethod
+    public void requestWhenInUseLocationPermission(PluginCall call) {
+        if (getPermissionState("location") != PermissionState.GRANTED) {
+            requestPermissionForAlias("location", call, "onWhenInUsePermissionResult");
+            return;
+        }
+        call.resolve(buildStatusObject());
+    }
+
+    @PermissionCallback
+    private void onWhenInUsePermissionResult(PluginCall call) {
+        call.resolve(buildStatusObject());
+    }
+
+    @PluginMethod
+    public void requestBackgroundLocationPermission(PluginCall call) {
+        if (getPermissionState("location") != PermissionState.GRANTED) {
+            requestPermissionForAlias("location", call, "onLocationPermissionResult");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && getPermissionState("notifications") != PermissionState.GRANTED) {
+            requestPermissionForAlias("notifications", call, "onNotificationsPermissionResult");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                && getPermissionState("backgroundLocation") != PermissionState.GRANTED) {
+            requestPermissionForAlias("backgroundLocation", call, "onBackgroundPermissionResult");
+            return;
+        }
+        call.resolve(buildStatusObject());
     }
 
     @PluginMethod
@@ -391,6 +642,72 @@ public class NativeRadarPlugin extends Plugin {
                 fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 ctx.startActivity(fallback);
             } catch (Exception ignored) {
+            }
+        }
+        call.resolve(buildStatusObject());
+    }
+
+    @PluginMethod
+    public void requestEnableLocation(PluginCall call) {
+        Context ctx = getContext();
+        JSObject currentStatus = buildStatusObject();
+        if (Boolean.TRUE.equals(currentStatus.getBool("locationEnabled"))) {
+            call.resolve(currentStatus);
+            return;
+        }
+
+        try {
+            LocationRequest req = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1500L)
+                    .setMinUpdateIntervalMillis(1000L)
+                    .build();
+            LocationSettingsRequest settingsReq = new LocationSettingsRequest.Builder()
+                    .addLocationRequest(req)
+                    .setAlwaysShow(true)
+                    .build();
+            SettingsClient client = LocationServices.getSettingsClient(ctx);
+            client.checkLocationSettings(settingsReq)
+                    .addOnSuccessListener(response -> call.resolve(buildStatusObject()))
+                    .addOnFailureListener(e -> {
+                        if (e instanceof ResolvableApiException && getActivity() != null) {
+                            try {
+                                ResolvableApiException resolvable = (ResolvableApiException) e;
+                                resolvable.startResolutionForResult(getActivity(), 9012);
+                                call.resolve(buildStatusObject());
+                                return;
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        openSystemLocationSettings(ctx);
+                        call.resolve(buildStatusObject());
+                    });
+        } catch (Throwable ignored) {
+            openSystemLocationSettings(ctx);
+            call.resolve(buildStatusObject());
+        }
+    }
+
+    private void openSystemLocationSettings(Context ctx) {
+        try {
+            Intent intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+        } catch (Exception ignored) {
+        }
+    }
+
+    @PluginMethod
+    public void requestExactAlarmPermission(PluginCall call) {
+        Context ctx = getContext();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am != null && !am.canScheduleExactAlarms()) {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                    intent.setData(Uri.parse("package:" + ctx.getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(intent);
+                } catch (Exception ignored) {
+                }
             }
         }
         call.resolve(buildStatusObject());

@@ -18,7 +18,12 @@ import {
 } from "lucide-react";
 import { useApp } from "@/components/ToastProvider";
 import { getCachedEntry, invalidateCacheByPrefix, setCached } from "@/lib/cache";
-import { isCapacitorAndroid } from "@/lib/capacitorRadar";
+import {
+  clearLocalRadarDiagLogs,
+  getLocalRadarDiagLogs,
+  getNativeRadarPlugin,
+  isCapacitorAndroid,
+} from "@/lib/capacitorRadar";
 import { formatRelativeTime } from "@/lib/constants";
 
 export default function ProfilePage() {
@@ -33,6 +38,8 @@ export default function ProfilePage() {
     lastHeartbeatAt,
     apkPermissions,
     requestApkBackgroundPermission,
+    requestApkLocationEnable,
+    requestApkExactAlarmPermission,
     requestApkBatteryUnrestricted,
   } = useApp();
 
@@ -54,6 +61,36 @@ export default function ProfilePage() {
     null
   );
   const [isNativeAndroid, setIsNativeAndroid] = useState(false);
+  const [diagLogs, setDiagLogs] = useState<string[]>([]);
+  const [diagLastError, setDiagLastError] = useState<string>("");
+  const [diagServiceRunning, setDiagServiceRunning] = useState<boolean | null>(null);
+  const [loadingDiag, setLoadingDiag] = useState(false);
+
+  const loadDiagLogs = async () => {
+    setLoadingDiag(true);
+    try {
+      const nativeRadar = getNativeRadarPlugin();
+      const localLogs = getLocalRadarDiagLogs();
+      if (nativeRadar?.getDiagnosticLogs) {
+        const res = await nativeRadar.getDiagnosticLogs();
+        setDiagLogs([...(res.logs ?? []), ...localLogs]);
+        setDiagLastError(res.lastError ?? "");
+        setDiagServiceRunning(
+          typeof res.serviceRunning === "boolean" ? res.serviceRunning : null
+        );
+      } else {
+        setDiagLogs(localLogs);
+      }
+    } catch {
+      setDiagLogs(getLocalRadarDiagLogs());
+    } finally {
+      setLoadingDiag(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadDiagLogs();
+  }, []);
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -531,7 +568,28 @@ export default function ProfilePage() {
             <div className="mt-3 space-y-2 rounded-xl border border-zinc-800 bg-obsidian-900 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-zinc-300">
-                  Izin Lokasi Sepanjang Waktu:{" "}
+                  GPS / Lokasi HP:{" "}
+                  <strong
+                    className={
+                      apkPermissions?.locationEnabled !== false
+                        ? "text-emerald-400"
+                        : "text-red-400"
+                    }
+                  >
+                    {apkPermissions?.locationEnabled !== false ? "Aktif" : "Mati"}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void requestApkLocationEnable()}
+                  className="rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-bold text-white"
+                >
+                  Aktifkan GPS HP
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-zinc-300">
+                  Selalu Izinkan Lokasi:{" "}
                   <strong
                     className={
                       apkPermissions?.backgroundLocation
@@ -547,7 +605,7 @@ export default function ProfilePage() {
                   onClick={() => void requestApkBackgroundPermission()}
                   className="rounded-lg bg-orange-600 px-3 py-1.5 text-[11px] font-bold text-white"
                 >
-                  Izinkan Lokasi Sepanjang Waktu
+                  Selalu Izinkan Lokasi
                 </button>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -573,8 +631,99 @@ export default function ProfilePage() {
                   Matikan Pembatasan Baterai
                 </button>
               </div>
+              {(apkPermissions?.sdkInt ?? 0) >= 31 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-zinc-300">
+                    Alarm Anti-Doze:{" "}
+                    <strong
+                      className={
+                        apkPermissions?.canScheduleExactAlarms !== false
+                          ? "text-emerald-400"
+                          : "text-red-400"
+                      }
+                    >
+                      {apkPermissions?.canScheduleExactAlarms !== false
+                        ? "Aktif"
+                        : "Belum Aktif"}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void requestApkExactAlarmPermission()}
+                    className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white"
+                  >
+                    Izinkan Alarm Anti-Doze
+                  </button>
+                </div>
+              )}
             </div>
           )}
+
+          {/* Log Diagnostik Penyebab Layar Mati / Auto-Reconnect */}
+          <div className="mt-3 rounded-xl border border-zinc-800 bg-obsidian-900 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-zinc-200">
+                  Log Diagnostik Radar (Layar Mati)
+                </p>
+                <p className="text-[11px] text-zinc-400">
+                  {diagServiceRunning === true
+                    ? "Foreground Service: Aktif"
+                    : diagServiceRunning === false
+                    ? "Foreground Service: Tidak berjalan"
+                    : "Riwayat koneksi & error background"}
+                  {diagLastError ? ` • Terakhir: ${diagLastError}` : ""}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={loadingDiag}
+                  onClick={() => void loadDiagLogs()}
+                  className="rounded-lg border border-zinc-700 bg-obsidian-800 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:border-orange-500/50"
+                >
+                  {loadingDiag ? "Memuat..." : "Muat Ulang"}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    clearLocalRadarDiagLogs();
+                    await getNativeRadarPlugin()?.clearDiagnosticLogs?.();
+                    setDiagLogs([]);
+                    setDiagLastError("");
+                  }}
+                  className="rounded-lg border border-zinc-700 bg-obsidian-800 px-2.5 py-1 text-[11px] font-semibold text-red-300 hover:border-red-500/50"
+                >
+                  Hapus Log
+                </button>
+              </div>
+            </div>
+
+            {diagLogs.length === 0 ? (
+              <p className="mt-2 text-[11px] text-zinc-500">
+                Belum ada catatan error atau reconnect.
+              </p>
+            ) : (
+              <div className="mt-2 max-h-40 space-y-1 overflow-y-auto rounded-lg border border-zinc-800/80 bg-obsidian-950 p-2 font-mono text-[10px] text-zinc-300">
+                {diagLogs.map((line, idx) => (
+                  <div
+                    key={idx}
+                    className={
+                      line.includes("[ERR]")
+                        ? "text-red-400"
+                        : line.includes("[WARN]")
+                        ? "text-amber-300"
+                        : line.includes("[OK]")
+                        ? "text-emerald-400"
+                        : "text-zinc-300"
+                    }
+                  >
+                    {line}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* iPhone Section (Opsi 2: OwnTracks / Traccar Client) */}

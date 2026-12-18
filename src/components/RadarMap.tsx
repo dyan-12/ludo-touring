@@ -4,7 +4,16 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { ArrowLeft, Crosshair, Maximize2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Compass,
+  Crosshair,
+  ExternalLink,
+  Layers,
+  LocateFixed,
+  Maximize2,
+  Navigation,
+} from "lucide-react";
 import {
   ARRIVAL_RADIUS_METERS,
   calculateDistanceMeters,
@@ -32,6 +41,7 @@ interface RadarMapProps {
   isRoadCaptain?: boolean;
   pickDestinationMode?: boolean;
   pickModePrompt?: string;
+  renderPaused?: boolean;
   onPickDestination?: (lat: number, lng: number) => void;
   onRouteInfo?: (info: RouteMetrics | null) => void;
 }
@@ -53,8 +63,21 @@ interface RenderNode {
 }
 
 const DEFAULT_CENTER: [number, number] = [-6.9175, 107.6191];
-const PRIMARY_TILE_URL =
-  "https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}";
+const GOOGLE_TILE_MODES = {
+  standard: {
+    label: "Peta",
+    url: "https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
+  },
+  satellite: {
+    label: "Satelit",
+    url: "https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}",
+  },
+  terrain: {
+    label: "Medan",
+    url: "https://mt{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}",
+  },
+} as const;
+type MapStyleKey = keyof typeof GOOGLE_TILE_MODES;
 const FALLBACK_TILE_URL = "/api/map-tiles/{z}/{x}/{y}";
 
 function escapeHtml(raw: string | null | undefined): string {
@@ -88,11 +111,16 @@ function buildAvatarSpan(
 }
 
 function buildNodeIcon(node: RenderNode): L.DivIcon {
-  const { primary, partner, customPartnerName, isOnline, isSos, isRoadCaptain } =
+  const { primary, partner, customPartnerName, isOnline, isSos, isRoadCaptain, isMe } =
     node;
   const statusRingColor = isOnline ? "#22C55E" : "#EF4444";
   const outerBlueRing = isRoadCaptain
     ? "border:3px solid #3B82F6;box-shadow:0 0 14px rgba(59,130,246,0.75);"
+    : isMe
+    ? "border:2px solid #38BDF8;box-shadow:0 0 14px rgba(56,189,248,0.65);"
+    : "";
+  const meHalo = isMe
+    ? `<span style="position:absolute;inset:-6px;border-radius:9999px;background:rgba(56,189,248,0.18);border:1.5px solid rgba(56,189,248,0.45);pointer-events:none;"></span>`
     : "";
 
   const sosOverlay = isSos
@@ -112,6 +140,7 @@ function buildNodeIcon(node: RenderNode): L.DivIcon {
       iconAnchor: [35, 21],
       html: `
         <div style="position:relative;display:inline-flex;align-items:center;justify-content:center;border-radius:9999px;padding:2px;background:#09090B;${outerBlueRing}">
+          ${meHalo}
           ${sosOverlay}
           <div style="display:flex;align-items:center;gap:2px;border-radius:9999px;border:3px solid ${statusRingColor};background:#18181B;padding:2px;box-shadow:0 4px 12px rgba(0,0,0,0.65);">
             ${avatarA}
@@ -132,6 +161,7 @@ function buildNodeIcon(node: RenderNode): L.DivIcon {
     iconAnchor: [anchor, anchor],
     html: `
       <div style="position:relative;width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;">
+        ${meHalo}
         ${sosOverlay}
         <div style="position:relative;z-index:2;width:${size - 4}px;height:${
       size - 4
@@ -208,6 +238,7 @@ interface LeafletCanvasProps {
   isRoadCaptain: boolean;
   pickDestinationMode: boolean;
   pickModePrompt?: string;
+  renderPaused: boolean;
   isFullScreen: boolean;
   onEnterFullScreen?: () => void;
   onExitFullScreen?: () => void;
@@ -222,6 +253,7 @@ function LeafletMapCanvas({
   isRoadCaptain,
   pickDestinationMode,
   pickModePrompt,
+  renderPaused,
   isFullScreen,
   onEnterFullScreen,
   onExitFullScreen,
@@ -230,12 +262,20 @@ function LeafletMapCanvas({
 }: LeafletCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const fallbackTileRef = useRef<boolean>(false);
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const destMarkerRef = useRef<L.Marker | null>(null);
   const riderMarkersRef = useRef<
     Map<string, { marker: L.Marker; iconSig: string }>
   >(new Map());
   const hasFittedRef = useRef<boolean>(false);
+  const hasCenteredOnMeRef = useRef<boolean>(false);
+  const [mapStyle, setMapStyle] = useState<MapStyleKey>("standard");
+  const [followMe, setFollowMe] = useState<boolean>(true);
+  const [localRouteInfo, setLocalRouteInfo] = useState<RouteMetrics | null>(null);
+  const followMeRef = useRef<boolean>(true);
+  followMeRef.current = followMe;
 
   // State pengaman agar rute jalan biru TIDAK PERNAH hilang sebelum sampai tujuan
   const drawnRouteKeyRef = useRef<string>("");
@@ -384,19 +424,27 @@ function LeafletMapCanvas({
     let switchedToFallback = false;
     let errorCount = 0;
 
-    const tileLayer = L.tileLayer(PRIMARY_TILE_URL, {
+    const tileLayer = L.tileLayer(GOOGLE_TILE_MODES.standard.url, {
       subdomains: ["0", "1", "2", "3"],
       maxZoom: 20,
       keepBuffer: 4,
       updateWhenIdle: false,
     }).addTo(map);
+    tileLayerRef.current = tileLayer;
 
     tileLayer.on("tileerror", () => {
       if (switchedToFallback) return;
       errorCount += 1;
       if (errorCount >= 3) {
         switchedToFallback = true;
+        fallbackTileRef.current = true;
         tileLayer.setUrl(FALLBACK_TILE_URL);
+      }
+    });
+
+    map.on("dragstart", () => {
+      if (followMeRef.current) {
+        setFollowMe(false);
       }
     });
 
@@ -432,15 +480,23 @@ function LeafletMapCanvas({
       destMarkerRef.current = null;
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
       routeLayerRef.current = null;
       hasFittedRef.current = false;
+      hasCenteredOnMeRef.current = false;
     };
   }, []);
 
-  // Update marker member/boncengan setiap 2 detik secara mulus tanpa mereset tile peta
+  useEffect(() => {
+    const layer = tileLayerRef.current;
+    if (!layer || fallbackTileRef.current) return;
+    layer.setUrl(GOOGLE_TILE_MODES[mapStyle].url);
+  }, [mapStyle]);
+
+  // Update marker member/boncengan secara mulus, dan pause rendering saat app tidak resumed/visible
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map || renderPaused) return;
 
     const bounds: [number, number][] = [];
 
@@ -556,7 +612,7 @@ function LeafletMapCanvas({
       const partnerPart = node.partner
         ? `|${node.partner.name}|${node.partner.avatar_url ?? ""}`
         : `|${node.customPartnerName ?? ""}`;
-      const iconSig = `${node.isRoadCaptain}|${node.isOnline}|${node.isSos}|${
+      const iconSig = `${node.isRoadCaptain}|${node.isMe}|${node.isOnline}|${node.isSos}|${
         node.primary.avatar_url ?? ""
       }|${node.primary.name}${partnerPart}|${node.motorLabel}`;
       const zOffset = node.isSos
@@ -594,20 +650,29 @@ function LeafletMapCanvas({
       }
     }
 
+    const meNodeCurrent = renderNodes.find((n) => n.isMe);
     if (!hasFittedRef.current && bounds.length > 0) {
-      if (bounds.length === 1) {
+      if (meNodeCurrent) {
+        map.setView([meNodeCurrent.lat, meNodeCurrent.lng], 16);
+        hasCenteredOnMeRef.current = true;
+      } else if (bounds.length === 1) {
         map.setView(bounds[0], 15);
       } else {
         map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15 });
       }
       hasFittedRef.current = true;
+    } else if (!hasCenteredOnMeRef.current && meNodeCurrent) {
+      map.setView([meNodeCurrent.lat, meNodeCurrent.lng], Math.max(map.getZoom(), 16));
+      hasCenteredOnMeRef.current = true;
+    } else if (followMeRef.current && meNodeCurrent && !pickModeRef.current) {
+      map.panTo([meNodeCurrent.lat, meNodeCurrent.lng], { animate: true, duration: 0.6 });
     }
-  }, [renderNodes, hasDestinationCoords, destLat, destLng, destination?.name, isReturnMode]);
+  }, [renderNodes, hasDestinationCoords, destLat, destLng, destination?.name, isReturnMode, renderPaused]);
 
   // Rute jalan terbaik (via proxy /api/route) yang selalu dipertahankan dan dilengkapi panah arah
   useEffect(() => {
     const routeLayer = routeLayerRef.current;
-    if (!routeLayer) return;
+    if (!routeLayer || renderPaused) return;
 
     const currentTarget = `${isReturnMode ? "R" : "D"}:${destLat ?? ""},${
       destLng ?? ""
@@ -628,6 +693,7 @@ function LeafletMapCanvas({
       routeLayer.clearLayers();
       drawnRouteKeyRef.current = "";
       fetchingRouteKeyRef.current = "";
+      setLocalRouteInfo(null);
       onRouteInfoRef.current?.(null);
       return;
     }
@@ -704,7 +770,9 @@ function LeafletMapCanvas({
         }).addTo(layer);
       }
       drawDirectionalArrows(layer, coords, arrowColor);
-      onRouteInfoRef.current?.({ distanceKm, durationMin });
+      const metrics = { distanceKm, durationMin };
+      setLocalRouteInfo(metrics);
+      onRouteInfoRef.current?.(metrics);
     };
 
     const oLat = Number(originLat.toFixed(3));
@@ -774,11 +842,26 @@ function LeafletMapCanvas({
     };
 
     void loadBestRoute();
-  }, [originLat, originLng, hasDestinationCoords, destLat, destLng, isReturnMode]);
+  }, [originLat, originLng, hasDestinationCoords, destLat, destLng, isReturnMode, renderPaused]);
+
+  const meNode = useMemo(
+    () => renderNodes.find((n) => n.isMe) ?? null,
+    [renderNodes]
+  );
+
+  const handleFocusMe = () => {
+    const map = mapRef.current;
+    if (!map || !meNode) return;
+    setFollowMe(true);
+    map.setView([meNode.lat, meNode.lng], Math.max(map.getZoom(), 17), {
+      animate: true,
+    });
+  };
 
   const handleFitAll = () => {
     const map = mapRef.current;
     if (!map) return;
+    setFollowMe(false);
     const bounds: [number, number][] = renderNodes.map((n) => [n.lat, n.lng]);
     if (destLat !== null && destLng !== null) {
       bounds.push([destLat, destLng]);
@@ -788,6 +871,12 @@ function LeafletMapCanvas({
     } else if (bounds.length > 1) {
       map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15 });
     }
+  };
+
+  const handleCycleMapStyle = () => {
+    const order: MapStyleKey[] = ["standard", "satellite", "terrain"];
+    const nextIdx = (order.indexOf(mapStyle) + 1) % order.length;
+    setMapStyle(order[nextIdx]);
   };
 
   return (
@@ -850,10 +939,39 @@ function LeafletMapCanvas({
       )}
 
       <div
-        className={`absolute right-3 z-[1100] flex items-center gap-1.5 ${
+        className={`absolute right-3 z-[1100] flex flex-wrap items-center justify-end gap-1.5 ${
           isFullScreen ? "top-4" : "top-3"
         }`}
       >
+        <button
+          type="button"
+          onClick={handleCycleMapStyle}
+          title="Ganti tampilan Google Maps"
+          className="flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-2.5 py-1.5 text-xs font-semibold text-zinc-100 shadow-lg backdrop-blur transition hover:border-sky-500/60 hover:text-sky-300"
+        >
+          <Layers className="h-3.5 w-3.5 text-sky-400" />
+          {GOOGLE_TILE_MODES[mapStyle].label}
+        </button>
+
+        {meNode && (
+          <button
+            type="button"
+            onClick={handleFocusMe}
+            className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-lg backdrop-blur transition ${
+              followMe
+                ? "border-sky-400 bg-sky-600/90 text-white"
+                : "border-emerald-500/50 bg-obsidian-900/95 text-emerald-300 hover:border-emerald-400 hover:text-white"
+            }`}
+          >
+            {followMe ? (
+              <Compass className="h-3.5 w-3.5 animate-pulse text-white" />
+            ) : (
+              <LocateFixed className="h-3.5 w-3.5 text-emerald-400" />
+            )}
+            {followMe ? "Ikuti Saya" : "Lokasi Saya"}
+          </button>
+        )}
+
         {(renderNodes.length > 0 || hasDestinationCoords) && (
           <button
             type="button"
@@ -876,6 +994,35 @@ function LeafletMapCanvas({
           </button>
         )}
       </div>
+
+      {hasDestinationCoords && destLat !== null && destLng !== null && (
+        <div
+          className={`absolute left-3 right-3 z-[1100] flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-700/80 bg-obsidian-950/90 px-3.5 py-2.5 shadow-2xl backdrop-blur ${
+            isFullScreen ? "bottom-4" : "bottom-3"
+          }`}
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-300">
+              <Navigation className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{destination?.name}</span>
+            </div>
+            <p className="mt-0.5 text-xs font-extrabold text-white">
+              {localRouteInfo
+                ? `${localRouteInfo.distanceKm} km • ~${localRouteInfo.durationMin} mnt`
+                : "Menghitung rute perjalanan..."}
+            </p>
+          </div>
+          <a
+            href={`https://www.google.com/maps/dir/?api=1&destination=${destLat},${destLng}&travelmode=driving`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-2 text-xs font-extrabold text-white shadow transition hover:bg-sky-500"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Navigasi
+          </a>
+        </div>
+      )}
 
       {renderNodes.length === 0 && !hasDestinationCoords && (
         <div className="pointer-events-none absolute inset-0 z-[350] flex items-center justify-center bg-obsidian-950/60 p-4 text-center backdrop-blur-[1px]">
@@ -900,6 +1047,7 @@ export default function RadarMap({
   isRoadCaptain = false,
   pickDestinationMode = false,
   pickModePrompt,
+  renderPaused = false,
   onPickDestination,
   onRouteInfo,
 }: RadarMapProps) {
@@ -930,6 +1078,7 @@ export default function RadarMap({
         isRoadCaptain={isRoadCaptain}
         pickDestinationMode={pickDestinationMode}
         pickModePrompt={pickModePrompt}
+        renderPaused={renderPaused}
         isFullScreen={true}
         onExitFullScreen={() => setIsFullScreen(false)}
         onPickDestination={onPickDestination}
@@ -948,6 +1097,7 @@ export default function RadarMap({
       isRoadCaptain={isRoadCaptain}
       pickDestinationMode={pickDestinationMode}
       pickModePrompt={pickModePrompt}
+      renderPaused={renderPaused}
       isFullScreen={false}
       onEnterFullScreen={() => setIsFullScreen(true)}
       onPickDestination={onPickDestination}

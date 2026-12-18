@@ -1,13 +1,18 @@
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { tourParticipants } from "@/db/schema";
+import { tourParticipants, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import {
   getTourAccessContext,
   loadTourParticipantsDetailed,
 } from "@/lib/tourAccess";
-import { cleanText, parseCoordinate, parsePositiveInt } from "@/lib/validators";
+import {
+  cleanText,
+  isNonZeroCoordinatePair,
+  parseCoordinate,
+  parsePositiveInt,
+} from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
@@ -77,8 +82,11 @@ export async function PATCH(
     }
 
     const body = await req.json();
-    const lat = parseCoordinate(body?.lat, -90, 90);
-    const lng = parseCoordinate(body?.lng, -180, 180);
+    const rawLat = parseCoordinate(body?.lat, -90, 90);
+    const rawLng = parseCoordinate(body?.lng, -180, 180);
+    const validCoords = isNonZeroCoordinatePair(rawLat, rawLng);
+    const lat = validCoords ? rawLat : null;
+    const lng = validCoords ? rawLng : null;
     const hasSosField = typeof body?.is_sos === "boolean";
     const isSos = hasSosField ? Boolean(body.is_sos) : undefined;
     const sosMessage =
@@ -134,6 +142,18 @@ export async function PATCH(
       .set(updateFields)
       .where(eq(tourParticipants.id, existing.id))
       .returning();
+
+    if (lat !== null && lng !== null) {
+      await db
+        .update(users)
+        .set({
+          lat,
+          lng,
+          last_seen_at: updateFields.updated_at,
+          last_map_at: updateFields.updated_at,
+        })
+        .where(eq(users.id, currentUser.id));
+    }
 
     return NextResponse.json({ participant: updated });
   } catch (error) {

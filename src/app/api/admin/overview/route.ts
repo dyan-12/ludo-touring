@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { expenses, tourParticipants, tours, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
+import { ONLINE_WINDOW_MS } from "@/lib/tourAccess";
 import { cleanText } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
@@ -134,7 +135,6 @@ export async function GET(req: Request) {
       .orderBy(desc(tourParticipants.id));
 
     const nowMs = Date.now();
-    const ONLINE_WINDOW_MS = 90 * 1000;
 
     const enrichedMembers = memberList.map((m) => {
       const seenRecently =

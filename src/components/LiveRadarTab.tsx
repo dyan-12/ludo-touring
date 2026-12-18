@@ -19,8 +19,18 @@ import {
   Radio,
   RefreshCw,
   ShieldAlert,
+  Sun,
   X,
 } from "lucide-react";
+import {
+  computeGpsSpeedMps,
+  getAdaptiveRadarIntervalMs,
+  getNativeRadarPlugin,
+  isCapacitorAndroid,
+  isValidGpsPoint,
+  shouldAcceptGpsFix,
+  type GpsFixSample,
+} from "@/lib/capacitorRadar";
 import { SOS_PRESETS, formatRelativeTime } from "@/lib/constants";
 import { buildSosWhatsAppText } from "@/lib/settlements";
 import type { ParticipantItem } from "./ParticipantsTab";
@@ -87,7 +97,20 @@ export function LiveRadarTab({
   onParticipantsSynced,
   onTourTargetUpdated,
 }: LiveRadarTabProps) {
-  const { showToast, confirmAction } = useApp();
+  const {
+    user,
+    radarAlwaysOn,
+    setRadarAlwaysOn,
+    showToast,
+    confirmAction,
+    wakeLockActive,
+    toggleWakeLock,
+  } = useApp();
+  const [isNativeApk, setIsNativeApk] = useState<boolean>(false);
+
+  useEffect(() => {
+    setIsNativeApk(isCapacitorAndroid());
+  }, []);
   const [radarActive, setRadarActive] = useState<boolean>(true);
   const [gpsStatus, setGpsStatus] = useState<string>("Menunggu izin GPS...");
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
@@ -105,7 +128,12 @@ export function LiveRadarTab({
   const [customNote, setCustomNote] = useState<string>("");
   const [sendingSos, setSendingSos] = useState<boolean>(false);
 
-  const coordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const coordsRef = useRef<GpsFixSample | null>(null);
+  const watchStartedAtRef = useRef<number>(Date.now());
+  const lastPushAtRef = useRef<number>(0);
+  const [isAppVisible, setIsAppVisible] = useState<boolean>(
+    typeof document === "undefined" ? true : document.visibilityState === "visible"
+  );
 
   const myParticipant = useMemo(
     () => participants.find((p) => p.user_id === currentUserId) ?? null,
@@ -367,41 +395,145 @@ export function LiveRadarTab({
     }
   }, [tourId, onParticipantsSynced, onTourTargetUpdated]);
 
-  const getBrowserCoords = useCallback((): Promise<{
-    lat: number;
-    lng: number;
-  } | null> => {
+  const applySampleFix = useCallback(
+    (
+      rawLat: number,
+      rawLng: number,
+      rawAccuracy: number | undefined,
+      source: "native" | "browser",
+      reportedSpeedMps?: number | null
+    ): GpsFixSample | null => {
+      if (!isValidGpsPoint(rawLat, rawLng)) {
+        return coordsRef.current;
+      }
+      const acc =
+        typeof rawAccuracy === "number" && Number.isFinite(rawAccuracy) && rawAccuracy > 0
+          ? rawAccuracy
+          : 999;
+      const isApk = isCapacitorAndroid();
+      if (
+        !shouldAcceptGpsFix(coordsRef.current, acc, Date.now(), {
+          source,
+          isNativeApk: isApk,
+          watchElapsedMs: Date.now() - watchStartedAtRef.current,
+        })
+      ) {
+        return coordsRef.current;
+      }
+      const lat = Number(rawLat.toFixed(6));
+      const lng = Number(rawLng.toFixed(6));
+      const nowMs = Date.now();
+      const speedMps = computeGpsSpeedMps(
+        coordsRef.current,
+        lat,
+        lng,
+        nowMs,
+        reportedSpeedMps
+      );
+      const next: GpsFixSample = {
+        lat,
+        lng,
+        accuracy: acc,
+        updatedAt: nowMs,
+        source,
+        speedMps,
+      };
+      coordsRef.current = next;
+      const speedKmh = Math.round(speedMps * 3.6);
+      setGpsStatus(
+        `Terkunci (${next.lat}, ${next.lng} • ~${Math.round(acc)}m • ${speedKmh} km/j${
+          source === "native" ? " GPS" : ""
+        })`
+      );
+      if (source === "browser" && acc <= 65) {
+        void getNativeRadarPlugin()?.syncCoordinates?.({
+          lat: next.lat,
+          lng: next.lng,
+          accuracy: acc,
+        });
+      }
+      return next;
+    },
+    []
+  );
+
+  const applyGeoPosition = useCallback(
+    (pos: GeolocationPosition): GpsFixSample | null =>
+      applySampleFix(
+        pos.coords.latitude,
+        pos.coords.longitude,
+        pos.coords.accuracy,
+        "browser",
+        pos.coords.speed
+      ),
+    [applySampleFix]
+  );
+
+  const getBrowserCoords = useCallback(async (): Promise<GpsFixSample | null> => {
+    const nativeRadar = getNativeRadarPlugin();
+    if (nativeRadar?.getCurrentLocation) {
+      try {
+        const nativeFix = await nativeRadar.getCurrentLocation();
+        if (
+          nativeFix?.available &&
+          typeof nativeFix.lat === "number" &&
+          typeof nativeFix.lng === "number"
+        ) {
+          const accepted = applySampleFix(
+            nativeFix.lat,
+            nativeFix.lng,
+            nativeFix.accuracy,
+            "native"
+          );
+          if (accepted) return accepted;
+        }
+      } catch {
+        // Fallback ke browser geolocation
+      }
+    }
+
+    if (coordsRef.current && Date.now() - coordsRef.current.updatedAt <= 2500) {
+      return coordsRef.current;
+    }
+
     return new Promise((resolve) => {
       if (typeof window === "undefined" || !("geolocation" in navigator)) {
-        setGpsStatus("Browser tidak mendukung Geolocation.");
-        resolve(null);
+        if (!coordsRef.current) {
+          setGpsStatus("Browser tidak mendukung Geolocation.");
+        }
+        resolve(coordsRef.current);
         return;
       }
       navigator.geolocation.getCurrentPosition(
         (pos) => {
-          const next = {
-            lat: Number(pos.coords.latitude.toFixed(6)),
-            lng: Number(pos.coords.longitude.toFixed(6)),
-          };
-          coordsRef.current = next;
-          setGpsStatus(`Terkunci (${next.lat}, ${next.lng})`);
-          resolve(next);
+          resolve(applyGeoPosition(pos));
         },
         (err) => {
           if (err.code === err.PERMISSION_DENIED) {
-            setGpsStatus("Izin lokasi ditolak browser.");
-          } else {
-            setGpsStatus("Sinyal GPS sedang lemah.");
+            if (!coordsRef.current) {
+              setGpsStatus("Izin lokasi ditolak browser.");
+            }
+          } else if (!coordsRef.current) {
+            setGpsStatus("Mencari sinyal GPS presisi...");
           }
           resolve(coordsRef.current);
         },
-        { enableHighAccuracy: true, timeout: 4500, maximumAge: 3000 }
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
       );
     });
-  }, []);
+  }, [applyGeoPosition, applySampleFix]);
 
-  const pushMyLocation = useCallback(async () => {
+  const pushMyLocation = useCallback(async (force = false) => {
     if (!isJoined) return;
+    if (typeof document !== "undefined" && document.visibilityState !== "visible" && !force) {
+      return;
+    }
+    const nowMs = Date.now();
+    const adaptiveMs = getAdaptiveRadarIntervalMs(coordsRef.current?.speedMps);
+    if (!force && nowMs - lastPushAtRef.current < adaptiveMs) {
+      return;
+    }
+    lastPushAtRef.current = nowMs;
     setSyncing(true);
     try {
       const coords = await getBrowserCoords();
@@ -422,7 +554,25 @@ export function LiveRadarTab({
     }
   }, [isJoined, getBrowserCoords, tourId, fetchRadarParticipants]);
 
-  // Sinkronisasi otomatis setiap 2 detik saat layar Live Radar dibuka
+  // Pisahkan rendering UI peta (pause saat app tidak resumed/visible) dari pelacakan background
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const handleVisibility = () => {
+      const visible = document.visibilityState === "visible";
+      setIsAppVisible(visible);
+      if (visible) {
+        if (isJoined) {
+          void pushMyLocation(true);
+        } else {
+          void fetchRadarParticipants();
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => document.removeEventListener("visibilitychange", handleVisibility);
+  }, [isJoined, pushMyLocation, fetchRadarParticipants]);
+
+  // Pantau GPS berkelanjutan (Native APK Fused+GPS sebagai sumber utama, atau Web Geolocation) tiap 2 detik
   useEffect(() => {
     if (isJoined) {
       fetch("/api/presence", {
@@ -434,22 +584,165 @@ export function LiveRadarTab({
 
     if (!radarActive) return;
 
+    watchStartedAtRef.current = Date.now();
+    let disposed = false;
+    let watchId: number | null = null;
+    let nativeLocHandle: { remove: () => Promise<void> | void } | null = null;
+
+    // Pastikan background GPS Native APK aktif saat tab Live Radar dibuka
+    const nativeRadar = getNativeRadarPlugin();
+    if (isJoined && nativeRadar && user?.tracking_token) {
+      if (!radarAlwaysOn) {
+        setRadarAlwaysOn(true);
+      }
+      void nativeRadar.getPermissionStatus().then((st) => {
+        if (!st.serviceRunning && st.fineLocation && !st.stoppedManually) {
+          void nativeRadar.startTracking({
+            trackingToken: user.tracking_token!,
+            serverUrl: window.location.origin,
+            lat: coordsRef.current?.lat,
+            lng: coordsRef.current?.lng,
+            accuracy: coordsRef.current?.accuracy,
+          });
+        }
+      }).catch(() => undefined);
+    }
+
+    // Untuk browser HP non-APK: aktifkan Wake Lock otomatis saat Live Radar aktif agar GPS tidak putus
+    let localWakeLock: { released: boolean; release: () => Promise<void> } | null = null;
+    const tryAcquireWebWakeLock = () => {
+      if (
+        nativeRadar ||
+        typeof navigator === "undefined" ||
+        !("wakeLock" in navigator) ||
+        document.visibilityState !== "visible"
+      ) {
+        return;
+      }
+      const navWithWakeLock = navigator as Navigator & {
+        wakeLock: {
+          request: (type: "screen") => Promise<{
+            released: boolean;
+            release: () => Promise<void>;
+          }>;
+        };
+      };
+      void navWithWakeLock.wakeLock
+        .request("screen")
+        .then((sentinel) => {
+          if (disposed) {
+            void sentinel.release();
+          } else {
+            localWakeLock = sentinel;
+          }
+        })
+        .catch(() => undefined);
+    };
+    const onWebVisibleWake = () => {
+      if (document.visibilityState === "visible" && (!localWakeLock || localWakeLock.released)) {
+        tryAcquireWebWakeLock();
+      }
+    };
+    if (!nativeRadar && typeof document !== "undefined") {
+      tryAcquireWebWakeLock();
+      document.addEventListener("visibilitychange", onWebVisibleWake);
+    }
+
+    const onSharedGpsFix = (event: Event) => {
+      const detail = (event as CustomEvent<GpsFixSample>).detail;
+      if (detail && typeof detail.lat === "number" && typeof detail.lng === "number") {
+        applySampleFix(detail.lat, detail.lng, detail.accuracy, detail.source ?? "browser");
+      }
+    };
+
+    if (typeof window !== "undefined") {
+      window.addEventListener("ludo:gps-fix", onSharedGpsFix);
+    }
+
+    if (isJoined && nativeRadar?.addListener) {
+      try {
+        const maybeHandle = nativeRadar.addListener("nativeLocationUpdate", (ev) => {
+          if (typeof ev?.lat === "number" && typeof ev?.lng === "number") {
+            applySampleFix(ev.lat, ev.lng, ev.accuracy, "native");
+          }
+        });
+        void Promise.resolve(maybeHandle)
+          .then((h) => {
+            if (disposed) {
+              void h?.remove?.();
+            } else {
+              nativeLocHandle = h ?? null;
+            }
+          })
+          .catch(() => undefined);
+      } catch {
+        // Abaikan
+      }
+    }
+
+    if (isJoined && typeof window !== "undefined" && "geolocation" in navigator) {
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          applyGeoPosition(pos);
+        },
+        (err) => {
+          if (err.code === err.PERMISSION_DENIED && !coordsRef.current) {
+            setGpsStatus("Izin lokasi ditolak browser.");
+          }
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+      );
+    }
+
     if (isJoined) {
-      void pushMyLocation();
-    } else {
+      void pushMyLocation(true);
+    } else if (typeof document === "undefined" || document.visibilityState === "visible") {
       void fetchRadarParticipants();
     }
 
     const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
       if (isJoined) {
-        void pushMyLocation();
+        void pushMyLocation(false);
       } else {
         void fetchRadarParticipants();
       }
-    }, 2000);
+    }, 1000);
 
-    return () => clearInterval(interval);
-  }, [radarActive, isJoined, pushMyLocation, fetchRadarParticipants]);
+    return () => {
+      disposed = true;
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onWebVisibleWake);
+      }
+      if (localWakeLock && !localWakeLock.released) {
+        void localWakeLock.release().catch(() => undefined);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("ludo:gps-fix", onSharedGpsFix);
+      }
+      try {
+        void nativeLocHandle?.remove?.();
+      } catch {
+        // Abaikan
+      }
+      if (watchId !== null && typeof window !== "undefined" && "geolocation" in navigator) {
+        navigator.geolocation.clearWatch(watchId);
+      }
+      clearInterval(interval);
+    };
+  }, [
+    radarActive,
+    isJoined,
+    user?.tracking_token,
+    radarAlwaysOn,
+    setRadarAlwaysOn,
+    applyGeoPosition,
+    applySampleFix,
+    pushMyLocation,
+    fetchRadarParticipants,
+  ]);
 
   const handleSendSos = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -629,7 +922,7 @@ export function LiveRadarTab({
               />
               <span className="text-sm font-bold text-white">
                 {radarActive
-                  ? "Live Radar Aktif (Auto 2 Detik)"
+                  ? "Live Radar Aktif (Adaptif 2–3 Detik)"
                   : "Live Radar Dijeda"}
               </span>
             </div>
@@ -665,12 +958,26 @@ export function LiveRadarTab({
             <button
               type="button"
               disabled={syncing}
-              onClick={() => void (isJoined ? pushMyLocation() : fetchRadarParticipants())}
+              onClick={() => void (isJoined ? pushMyLocation(true) : fetchRadarParticipants())}
               className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-800 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:border-orange-500/40 hover:text-orange-300 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
               Perbarui
             </button>
+            {!isNativeApk && (
+              <button
+                type="button"
+                onClick={() => void toggleWakeLock()}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                  wakeLockActive
+                    ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                    : "border-zinc-700 bg-obsidian-800 text-zinc-200 hover:border-orange-500/40 hover:text-orange-300"
+                }`}
+              >
+                <Sun className="h-3.5 w-3.5" />
+                {wakeLockActive ? "Layar Dijaga Nyala" : "Jaga Layar Nyala"}
+              </button>
+            )}
           </div>
         </div>
 
@@ -840,6 +1147,7 @@ export function LiveRadarTab({
             ? "Ketuk lokasi Titik Kumpul Pertama di peta"
             : "Ketuk titik lokasi tujuan akhir di peta"
         }
+        renderPaused={!isAppVisible}
         onPickDestination={(lat, lng) => void handleSaveMapPin(lat, lng)}
         onRouteInfo={setRouteInfo}
       />

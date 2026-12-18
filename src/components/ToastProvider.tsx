@@ -22,9 +22,19 @@ import {
 } from "lucide-react";
 import { clearAllCache } from "@/lib/cache";
 import {
+  RECONNECT_BACKOFF_MS,
+  appendLocalRadarDiagLog,
+  computeGpsSpeedMps,
+  enqueueOfflineWebPoint,
+  getAdaptiveRadarIntervalMs,
   getCapacitorBackgroundPlugin,
   getNativeRadarPlugin,
+  getOfflineWebQueue,
   isCapacitorAndroid,
+  isValidGpsPoint,
+  shiftOfflineWebQueue,
+  shouldAcceptGpsFix,
+  type GpsFixSample,
   type NativeRadarPermissionStatus,
 } from "@/lib/capacitorRadar";
 
@@ -84,7 +94,11 @@ interface AppContextValue {
   apkPermissions: NativeRadarPermissionStatus | null;
   refreshApkPermissions: () => Promise<NativeRadarPermissionStatus | null>;
   requestApkBackgroundPermission: () => Promise<void>;
+  requestApkLocationEnable: () => Promise<void>;
+  requestApkExactAlarmPermission: () => Promise<void>;
   requestApkBatteryUnrestricted: () => Promise<void>;
+  startLiveRadarFlow: () => Promise<boolean>;
+  stopLiveRadarFlow: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -109,6 +123,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [apkPermissions, setApkPermissions] =
     useState<NativeRadarPermissionStatus | null>(null);
   const [showApkPrompt, setShowApkPrompt] = useState<boolean>(false);
+  const [showWebLocationPrompt, setShowWebLocationPrompt] = useState<boolean>(false);
+  const [webLocationHint, setWebLocationHint] = useState<string>(
+    "Izinkan akses lokasi (Selalu Izinkan) dan pastikan GPS HP Anda aktif agar Live Radar akurat."
+  );
   const [apkUpdateRequired, setApkUpdateRequired] = useState<{
     installedVersion: string;
     latestVersionName: string;
@@ -125,9 +143,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [apkUpdateError, setApkUpdateError] = useState<string | null>(null);
 
   const lastSentAtRef = useRef<number>(0);
-  const latestCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const latestCoordsRef = useRef<GpsFixSample | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const apkPromptDismissedRef = useRef<boolean>(false);
+  const webPromptDismissedRef = useRef<boolean>(false);
+  const autoStartupPromptedRef = useRef<boolean>(false);
   const autoUpdateTriggeredRef = useRef<boolean>(false);
 
   const runInAppUpdate = useCallback(async (downloadUrl: string) => {
@@ -202,7 +222,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           mandatory: needsMandatory,
         });
         if (
-          needsMandatory &&
+          (needsMandatory || hasNewerVersion) &&
           canSelfUpdate &&
           !autoUpdateTriggeredRef.current &&
           downloadUrl
@@ -311,7 +331,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     try {
       try {
-        await getNativeRadarPlugin()?.stopTracking();
+        await getNativeRadarPlugin()?.stopTracking({ manual: false });
       } catch {
         // Abaikan
       }
@@ -360,6 +380,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const isAllApkLocationReady = (st: NativeRadarPermissionStatus | null) =>
+    Boolean(
+      st &&
+        st.fineLocation &&
+        st.backgroundLocation &&
+        st.notifications &&
+        st.locationEnabled !== false &&
+        st.ignoringBatteryOptimizations &&
+        st.canScheduleExactAlarms !== false
+    );
+
+  const requestApkLocationEnable = useCallback(async () => {
+    const nativeRadar = getNativeRadarPlugin();
+    if (!nativeRadar) return;
+    try {
+      const status =
+        (await nativeRadar.requestEnableLocation?.()) ??
+        (await nativeRadar.getPermissionStatus());
+      setApkPermissions(status);
+      setTimeout(() => {
+        void refreshApkPermissions().then((st) => {
+          if (isAllApkLocationReady(st)) {
+            setShowApkPrompt(false);
+            showToast("GPS aktif & semua izin lokasi siap!", "success");
+          }
+        });
+      }, 1000);
+    } catch {
+      showToast("Aktifkan GPS / Lokasi di pengaturan cepat HP Anda.", "warning");
+    }
+  }, [refreshApkPermissions, showToast]);
+
   const requestApkBackgroundPermission = useCallback(async () => {
     const nativeRadar = getNativeRadarPlugin();
     if (!nativeRadar) return;
@@ -368,10 +420,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setApkPermissions(status);
       if (!status.backgroundLocation) {
         showToast(
-          "Pilih Izin -> Lokasi -> 'Izinkan sepanjang waktu' agar GPS tetap aktif saat layar mati.",
+          "Pilih Izin -> Lokasi -> 'Selalu izinkan' / 'Izinkan sepanjang waktu' agar GPS selalu aktif.",
           "info"
         );
         await nativeRadar.openAppLocationSettings();
+        status = await nativeRadar.getPermissionStatus();
+        setApkPermissions(status);
+      }
+      if (status.locationEnabled === false) {
+        await nativeRadar.requestEnableLocation?.();
         status = await nativeRadar.getPermissionStatus();
         setApkPermissions(status);
       }
@@ -379,15 +436,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await nativeRadar.startTracking({
           trackingToken: user.tracking_token,
           serverUrl: window.location.origin,
+          lat: latestCoordsRef.current?.lat,
+          lng: latestCoordsRef.current?.lng,
+          accuracy: latestCoordsRef.current?.accuracy,
         });
         setRadarGpsState("Background APK (Native)");
       }
-      if (
-        status.fineLocation &&
-        status.backgroundLocation &&
-        status.notifications &&
-        status.ignoringBatteryOptimizations
-      ) {
+      if (isAllApkLocationReady(status)) {
         setShowApkPrompt(false);
         showToast("Semua izin radar layar mati APK sudah aktif!", "success");
       }
@@ -396,6 +451,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [radarAlwaysOn, showToast, user?.tracking_token]);
 
+  const requestApkExactAlarmPermission = useCallback(async () => {
+    const nativeRadar = getNativeRadarPlugin();
+    if (!nativeRadar) return;
+    try {
+      await nativeRadar.requestExactAlarmPermission?.();
+      setTimeout(() => {
+        void refreshApkPermissions().then((st) => {
+          if (isAllApkLocationReady(st)) {
+            setShowApkPrompt(false);
+            showToast("Izin alarm anti-Doze aktif! Radar tetap menyala saat layar mati.", "success");
+          }
+        });
+      }, 1200);
+    } catch {
+      showToast("Gagal membuka pengaturan Alarm & Pengingat.", "error");
+    }
+  }, [refreshApkPermissions, showToast]);
+
   const requestApkBatteryUnrestricted = useCallback(async () => {
     const nativeRadar = getNativeRadarPlugin();
     if (!nativeRadar) return;
@@ -403,13 +476,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await nativeRadar.requestBatteryOptimization();
       setTimeout(() => {
         void refreshApkPermissions().then((st) => {
-          if (
-            st &&
-            st.fineLocation &&
-            st.backgroundLocation &&
-            st.notifications &&
-            st.ignoringBatteryOptimizations
-          ) {
+          if (isAllApkLocationReady(st)) {
             setShowApkPrompt(false);
             showToast("Pembatasan baterai dimatikan! Radar siap jalan.", "success");
           }
@@ -419,6 +486,152 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       showToast("Gagal membuka pengaturan baterai.", "error");
     }
   }, [refreshApkPermissions, showToast]);
+
+  // Alur permintaan izin bertahap: minta 'When In Use' dulu, lalu arahkan ke 'Allow all the time'
+  const startLiveRadarFlow = useCallback(async (): Promise<boolean> => {
+    const nativeRadar = getNativeRadarPlugin();
+    if (nativeRadar) {
+      try {
+        let status = await nativeRadar.getPermissionStatus();
+        setApkPermissions(status);
+
+        // Tahap 1: Minta izin lokasi saat aplikasi digunakan ('When In Use')
+        if (!status.fineLocation) {
+          status =
+            (await nativeRadar.requestWhenInUseLocationPermission?.()) ??
+            (await nativeRadar.requestAllPermissions());
+          setApkPermissions(status);
+          if (!status.fineLocation) {
+            showToast(
+              "Izin lokasi 'Saat aplikasi digunakan' diperlukan untuk memulai Live Radar.",
+              "warning"
+            );
+            return false;
+          }
+        }
+
+        // Tahap 2: Arahkan ke 'Allow all the time' ('Izinkan sepanjang waktu')
+        if (!status.backgroundLocation) {
+          const proceedAlways = await confirmAction({
+            title: "Izinkan Lokasi Sepanjang Waktu",
+            description:
+              "Izin dasar sudah aktif. Berikutnya pilih 'Izinkan sepanjang waktu (Allow all the time)' agar Live Radar tetap berjalan saat aplikasi di-minimize atau layar HP dimatikan.",
+            confirmLabel: "Lanjutkan Pengaturan",
+            cancelLabel: "Tetap Mulai",
+          });
+          if (proceedAlways) {
+            status =
+              (await nativeRadar.requestBackgroundLocationPermission?.()) ??
+              (await nativeRadar.requestAllPermissions());
+            setApkPermissions(status);
+            if (!status.backgroundLocation) {
+              await nativeRadar.openAppLocationSettings();
+              status = await nativeRadar.getPermissionStatus();
+              setApkPermissions(status);
+            }
+          }
+        }
+
+        if (status.locationEnabled === false) {
+          await nativeRadar.requestEnableLocation?.();
+          status = await nativeRadar.getPermissionStatus();
+          setApkPermissions(status);
+        }
+
+        // Tahap 3: Minta pengecualian Battery Optimization agar tidak dimatikan saat layar mati
+        if (!status.ignoringBatteryOptimizations) {
+          const disableBatteryOpt = await confirmAction({
+            title: "Matikan Pembatasan Baterai",
+            description:
+              "Agar Live Radar tidak terputus setelah 5 menit layar mati, kecualikan Ludo Touring dari optimasi baterai (Tidak dibatasi).",
+            confirmLabel: "Matikan Pembatasan",
+            cancelLabel: "Lewati",
+          });
+          if (disableBatteryOpt) {
+            await nativeRadar.requestBatteryOptimization();
+            status = await nativeRadar.getPermissionStatus();
+            setApkPermissions(status);
+          }
+        }
+
+        setRadarAlwaysOn(true);
+        if (user?.tracking_token && status.fineLocation) {
+          await nativeRadar.startTracking({
+            trackingToken: user.tracking_token,
+            serverUrl: window.location.origin,
+            lat: latestCoordsRef.current?.lat,
+            lng: latestCoordsRef.current?.lng,
+            accuracy: latestCoordsRef.current?.accuracy,
+          });
+          setRadarGpsState("Background APK (Native)");
+        }
+        showToast("Live Radar Background diaktifkan!", "success");
+        return true;
+      } catch {
+        showToast("Gagal mengaktifkan Live Radar Background.", "error");
+        return false;
+      }
+    }
+
+    if (typeof window === "undefined" || !("geolocation" in navigator)) {
+      showToast("Perangkat tidak mendukung GPS/Geolocation.", "error");
+      return false;
+    }
+
+    return new Promise<boolean>((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (isValidGpsPoint(pos.coords.latitude, pos.coords.longitude)) {
+            const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 999;
+            const lat = Number(pos.coords.latitude.toFixed(6));
+            const lng = Number(pos.coords.longitude.toFixed(6));
+            const speedMps = computeGpsSpeedMps(
+              latestCoordsRef.current,
+              lat,
+              lng,
+              Date.now(),
+              pos.coords.speed
+            );
+            latestCoordsRef.current = {
+              lat,
+              lng,
+              accuracy: acc,
+              updatedAt: Date.now(),
+              source: "browser",
+              speedMps,
+            };
+          }
+          setRadarAlwaysOn(true);
+          setRadarGpsState("Aktif");
+          showToast("Live Radar diaktifkan!", "success");
+          resolve(true);
+        },
+        (err) => {
+          if (err.code === err.PERMISSION_DENIED) {
+            setWebLocationHint(
+              "Izin lokasi ditolak. Buka pengaturan situs browser -> Lokasi -> Izinkan, lalu aktifkan GPS HP."
+            );
+            setShowWebLocationPrompt(true);
+          } else {
+            showToast("Pastikan GPS HP aktif lalu coba lagi.", "warning");
+          }
+          resolve(false);
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
+    });
+  }, [confirmAction, setRadarAlwaysOn, showToast, user?.tracking_token]);
+
+  const stopLiveRadarFlow = useCallback(async () => {
+    setRadarAlwaysOn(false);
+    try {
+      await getNativeRadarPlugin()?.stopTracking({ manual: true });
+    } catch {
+      // Abaikan
+    }
+    setRadarGpsState("Dijeda");
+    showToast("Live Radar dihentikan.", "info");
+  }, [setRadarAlwaysOn, showToast]);
 
   const toggleWakeLock = useCallback(async () => {
     if (typeof navigator === "undefined" || !("wakeLock" in navigator)) {
@@ -495,6 +708,130 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user, router]);
 
+  // Perintah otomatis saat membuka aplikasi: selalu izinkan lokasi & aktifkan GPS HP
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const nativeRadar = getNativeRadarPlugin();
+
+    if (nativeRadar) {
+      let cancelled = false;
+      const promptOnStartup = async () => {
+        try {
+          let st = await nativeRadar.getPermissionStatus();
+          if (cancelled) return;
+          setApkPermissions(st);
+
+          if (!autoStartupPromptedRef.current) {
+            autoStartupPromptedRef.current = true;
+            if (!st.fineLocation || !st.notifications) {
+              st = await nativeRadar.requestAllPermissions();
+              if (cancelled) return;
+              setApkPermissions(st);
+            }
+            if (st.locationEnabled === false) {
+              await nativeRadar.requestEnableLocation?.();
+              st = await nativeRadar.getPermissionStatus();
+              if (cancelled) return;
+              setApkPermissions(st);
+            }
+          }
+
+          if (!isAllApkLocationReady(st) && !apkPromptDismissedRef.current) {
+            setShowApkPrompt(true);
+          } else if (isAllApkLocationReady(st)) {
+            setShowApkPrompt(false);
+          }
+        } catch {
+          // Abaikan
+        }
+      };
+
+      void promptOnStartup();
+
+      const onResumeCheck = () => {
+        if (document.visibilityState === "visible") {
+          void refreshApkPermissions().then((st) => {
+            if (!st) return;
+            if (isAllApkLocationReady(st)) {
+              setShowApkPrompt(false);
+            }
+          });
+        }
+      };
+      document.addEventListener("visibilitychange", onResumeCheck);
+      return () => {
+        cancelled = true;
+        document.removeEventListener("visibilitychange", onResumeCheck);
+      };
+    }
+
+    // Untuk browser HP / PWA: minta izin lokasi & aktifkan GPS saat aplikasi dibuka
+    if (!("geolocation" in navigator)) return;
+    let permStatusObj: PermissionStatus | null = null;
+    const requestWebGeo = () => {
+      navigator.geolocation.getCurrentPosition(
+        () => {
+          setShowWebLocationPrompt(false);
+        },
+        (err) => {
+          if (webPromptDismissedRef.current) return;
+          if (err.code === err.PERMISSION_DENIED) {
+            setWebLocationHint(
+              "Izin lokasi diblokir browser. Tekan ikon gembok/pengaturan situs -> Lokasi -> Selalu Izinkan, lalu aktifkan GPS HP."
+            );
+            setShowWebLocationPrompt(true);
+          } else if (err.code === err.POSITION_UNAVAILABLE) {
+            setWebLocationHint(
+              "GPS / Lokasi HP tampak mati. Aktifkan GPS di pengaturan HP lalu coba lagi."
+            );
+            setShowWebLocationPrompt(true);
+          }
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
+    };
+
+    const handlePermChange = () => {
+      if (!permStatusObj) return;
+      if (permStatusObj.state === "granted") {
+        setShowWebLocationPrompt(false);
+      } else if (!webPromptDismissedRef.current) {
+        setShowWebLocationPrompt(true);
+      }
+    };
+
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: "geolocation" })
+        .then((perm) => {
+          permStatusObj = perm;
+          perm.addEventListener("change", handlePermChange);
+          if (perm.state === "prompt") {
+            if (!webPromptDismissedRef.current) {
+              setShowWebLocationPrompt(true);
+            }
+            requestWebGeo();
+          } else if (perm.state === "denied") {
+            if (!webPromptDismissedRef.current) {
+              setWebLocationHint(
+                "Izin lokasi belum diizinkan. Aktifkan GPS HP & pilih 'Selalu Izinkan' pada izin lokasi situs ini."
+              );
+              setShowWebLocationPrompt(true);
+            }
+          }
+        })
+        .catch(() => {
+          requestWebGeo();
+        });
+    } else {
+      requestWebGeo();
+    }
+
+    return () => {
+      permStatusObj?.removeEventListener("change", handlePermChange);
+    };
+  }, [refreshApkPermissions]);
+
   // Registrasi Service Worker PWA (hanya di browser biasa, tidak perlu di WebView APK)
   useEffect(() => {
     if (
@@ -540,9 +877,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Pelacak Lokasi Global: Native Background Geolocation di Android APK, atau Web Geolocation di browser
   useEffect(() => {
+    if (authLoading) return;
     if (!user || !radarAlwaysOn) {
       try {
-        void getNativeRadarPlugin()?.stopTracking();
+        void getNativeRadarPlugin()?.stopTracking({ manual: Boolean(user && !radarAlwaysOn) });
       } catch {
         // Abaikan
       }
@@ -551,34 +889,244 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     if (typeof window === "undefined") return;
 
-    const sendHeartbeat = async (lat: number, lng: number) => {
+    let reconnectAttempt = 0;
+    let nextReconnectAt = 0;
+    let lastKeepAliveAt = 0;
+
+    const flushOfflineWebPoints = async (): Promise<boolean> => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return false;
+      const isTourMapPath = window.location.pathname.startsWith("/tours/");
+      while (true) {
+        const batch = getOfflineWebQueue().slice(0, 50);
+        if (batch.length === 0) return true;
+        try {
+          const res = await fetch("/api/radar/heartbeat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              points: batch,
+              map_open: isTourMapPath,
+              tracking_token: user.tracking_token ?? undefined,
+            }),
+          });
+          if (!res.ok) return false;
+          shiftOfflineWebQueue(batch.length);
+          appendLocalRadarDiagLog("OK", `Antrean offline terkirim (${batch.length} titik)`);
+        } catch {
+          return false;
+        }
+      }
+    };
+
+    const sendKeepAlivePing = async () => {
       const nowMs = Date.now();
-      if (nowMs - lastSentAtRef.current < 2000) return;
-      lastSentAtRef.current = nowMs;
+      if (nowMs - lastKeepAliveAt < 12_000) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      lastKeepAliveAt = nowMs;
       try {
         const isTourMapPath = window.location.pathname.startsWith("/tours/");
         const res = await fetch("/api/radar/heartbeat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            lat,
-            lng,
+            keep_alive: true,
             map_open: isTourMapPath,
             tracking_token: user.tracking_token ?? undefined,
           }),
         });
         if (res.ok) {
+          reconnectAttempt = 0;
+          nextReconnectAt = 0;
           setLastHeartbeatAt(new Date().toISOString());
-          setRadarGpsState("Aktif");
         }
       } catch {
-        // Abaikan kegagalan sementara
+        // Ditangani mekanisme reconnect
+      }
+    };
+
+    const sendHeartbeat = async (lat: number, lng: number, useKeepalive = false) => {
+      const nowMs = Date.now();
+      if (!useKeepalive && nowMs < nextReconnectAt) {
+        enqueueOfflineWebPoint(lat, lng, nowMs);
+        return;
+      }
+      const adaptiveMinMs = getAdaptiveRadarIntervalMs(latestCoordsRef.current?.speedMps);
+      if (!useKeepalive && nowMs - lastSentAtRef.current < adaptiveMinMs) return;
+      lastSentAtRef.current = nowMs;
+      const isTourMapPath = window.location.pathname.startsWith("/tours/");
+
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const qLen = enqueueOfflineWebPoint(lat, lng, nowMs);
+        setRadarGpsState(`Mencari sinyal (antrean ${qLen})`);
+        return;
+      }
+
+      if (getOfflineWebQueue().length > 0 && !useKeepalive) {
+        const flushed = await flushOfflineWebPoints();
+        if (!flushed) {
+          const qLen = enqueueOfflineWebPoint(lat, lng, nowMs);
+          const delayMs = RECONNECT_BACKOFF_MS[Math.min(reconnectAttempt, RECONNECT_BACKOFF_MS.length - 1)];
+          nextReconnectAt = Date.now() + delayMs;
+          if (reconnectAttempt < RECONNECT_BACKOFF_MS.length - 1) reconnectAttempt += 1;
+          setRadarGpsState(`Mencari sinyal (antrean ${qLen})`);
+          return;
+        }
+      }
+
+      const maxAttempts = useKeepalive ? 1 : 2;
+      let lastErr = "";
+
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          const res = await fetch("/api/radar/heartbeat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            keepalive: useKeepalive,
+            body: JSON.stringify({
+              lat,
+              lng,
+              map_open: isTourMapPath,
+              tracking_token: user.tracking_token ?? undefined,
+            }),
+          });
+          if (res.ok) {
+            if (attempt > 0 || reconnectAttempt > 0) {
+              appendLocalRadarDiagLog("OK", "Heartbeat reconnect berhasil");
+            }
+            reconnectAttempt = 0;
+            nextReconnectAt = 0;
+            lastKeepAliveAt = Date.now();
+            setLastHeartbeatAt(new Date().toISOString());
+            setRadarGpsState("Terhubung");
+            return;
+          }
+          lastErr = `HTTP ${res.status}`;
+          if (res.status >= 400 && res.status < 500) break;
+        } catch (err) {
+          lastErr = err instanceof Error ? err.message : "Network error";
+        }
+        if (attempt + 1 < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+
+      const qLen = enqueueOfflineWebPoint(lat, lng, nowMs);
+      const delayMs = RECONNECT_BACKOFF_MS[Math.min(reconnectAttempt, RECONNECT_BACKOFF_MS.length - 1)];
+      nextReconnectAt = Date.now() + delayMs;
+      if (reconnectAttempt < RECONNECT_BACKOFF_MS.length - 1) reconnectAttempt += 1;
+      setRadarGpsState(`Mencari sinyal (antrean ${qLen})`);
+      if (lastErr) {
+        appendLocalRadarDiagLog("ERR", `Heartbeat gagal (${lastErr}), retry dlm ${delayMs / 1000}d`);
+      }
+    };
+
+    const flushOnScreenHide = () => {
+      const coords = latestCoordsRef.current;
+      const isTourMapPath = window.location.pathname.startsWith("/tours/");
+      if (coords) {
+        void getNativeRadarPlugin()?.syncCoordinates?.(coords);
+        void sendHeartbeat(coords.lat, coords.lng, true);
+      } else {
+        fetch("/api/radar/heartbeat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          keepalive: true,
+          body: JSON.stringify({
+            keep_alive: true,
+            map_open: isTourMapPath,
+            tracking_token: user.tracking_token ?? undefined,
+          }),
+        }).catch(() => undefined);
       }
     };
 
     const nativeRadar = getNativeRadarPlugin();
     if (nativeRadar) {
       let stopped = false;
+      let nativeLocHandle: { remove: () => Promise<void> | void } | null = null;
+      const watchStartedAt = Date.now();
+
+      const acceptSample = (
+        rawLat: number,
+        rawLng: number,
+        rawAcc: number | undefined,
+        source: "native" | "browser"
+      ) => {
+        if (stopped || !isValidGpsPoint(rawLat, rawLng)) return;
+        const acc = typeof rawAcc === "number" && Number.isFinite(rawAcc) && rawAcc > 0 ? rawAcc : 999;
+        if (
+          !shouldAcceptGpsFix(latestCoordsRef.current, acc, Date.now(), {
+            source,
+            isNativeApk: true,
+            watchElapsedMs: Date.now() - watchStartedAt,
+          })
+        ) {
+          return;
+        }
+        const lat = Number(rawLat.toFixed(6));
+        const lng = Number(rawLng.toFixed(6));
+        const sample: GpsFixSample = {
+          lat,
+          lng,
+          accuracy: acc,
+          updatedAt: Date.now(),
+          source,
+        };
+        latestCoordsRef.current = sample;
+        if (source === "browser" && acc <= 65) {
+          void nativeRadar.syncCoordinates?.({ lat, lng, accuracy: acc });
+        }
+        window.dispatchEvent(new CustomEvent("ludo:gps-fix", { detail: sample }));
+        setRadarGpsState(source === "native" ? "GPS Native Aktif" : "Aktif");
+        void sendHeartbeat(lat, lng);
+      };
+
+      if (typeof nativeRadar.addListener === "function") {
+        try {
+          const maybeHandle = nativeRadar.addListener("nativeLocationUpdate", (ev) => {
+            if (typeof ev?.lat === "number" && typeof ev?.lng === "number") {
+              acceptSample(ev.lat, ev.lng, ev.accuracy, "native");
+            }
+          });
+          void Promise.resolve(maybeHandle)
+            .then((h) => {
+              if (stopped) {
+                void h?.remove?.();
+              } else {
+                nativeLocHandle = h ?? null;
+              }
+            })
+            .catch(() => undefined);
+        } catch {
+          // Abaikan
+        }
+      }
+
+      if (typeof nativeRadar.getCurrentLocation === "function") {
+        void nativeRadar
+          .getCurrentLocation()
+          .then((loc) => {
+            if (loc?.available && typeof loc.lat === "number" && typeof loc.lng === "number") {
+              acceptSample(loc.lat, loc.lng, loc.accuracy, "native");
+            }
+          })
+          .catch(() => undefined);
+      }
+
+      if ("geolocation" in navigator) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            acceptSample(
+              pos.coords.latitude,
+              pos.coords.longitude,
+              pos.coords.accuracy,
+              "browser"
+            );
+          },
+          () => undefined,
+          { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+        );
+      }
 
       const initNativeRadar = async () => {
         try {
@@ -613,7 +1161,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             });
             if (wantStop) {
               setRadarAlwaysOn(false);
-              await nativeRadar.stopTracking();
+              await nativeRadar.stopTracking({ manual: true });
               setRadarGpsState("Radar Diakhiri");
               return;
             }
@@ -625,20 +1173,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             return;
           }
 
-          const needsSetup =
-            !status.fineLocation ||
-            !status.backgroundLocation ||
-            !status.notifications ||
-            !status.ignoringBatteryOptimizations;
+          const needsSetup = !isAllApkLocationReady(status);
 
           if (needsSetup && !apkPromptDismissedRef.current) {
             setShowApkPrompt(true);
+          } else if (!needsSetup) {
+            setShowApkPrompt(false);
           }
 
           if (token && status.fineLocation) {
             await nativeRadar.startTracking({
               trackingToken: token,
               serverUrl: window.location.origin,
+              lat: latestCoordsRef.current?.lat,
+              lng: latestCoordsRef.current?.lng,
+              accuracy: latestCoordsRef.current?.accuracy,
             });
             setRadarGpsState("Background APK (Native)");
           } else if (!status.fineLocation) {
@@ -652,6 +1201,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       void initNativeRadar();
 
       const syncOnVisible = () => {
+        if (document.visibilityState === "hidden") {
+          flushOnScreenHide();
+          return;
+        }
         if (document.visibilityState === "visible") {
           void refreshApkPermissions().then(async (st) => {
             if (!st) return;
@@ -666,7 +1219,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               });
               if (wantStop) {
                 setRadarAlwaysOn(false);
-                await nativeRadar.stopTracking();
+                await nativeRadar.stopTracking({ manual: true });
                 setRadarGpsState("Radar Diakhiri");
                 return;
               }
@@ -680,6 +1233,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               await nativeRadar.startTracking({
                 trackingToken: user.tracking_token,
                 serverUrl: window.location.origin,
+                lat: latestCoordsRef.current?.lat,
+                lng: latestCoordsRef.current?.lng,
+                accuracy: latestCoordsRef.current?.accuracy,
               });
               setRadarGpsState("Background APK (Native)");
             }
@@ -687,10 +1243,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       };
       document.addEventListener("visibilitychange", syncOnVisible);
+      window.addEventListener("pagehide", flushOnScreenHide);
 
       return () => {
         stopped = true;
+        try {
+          void nativeLocHandle?.remove?.();
+        } catch {
+          // Abaikan
+        }
         document.removeEventListener("visibilitychange", syncOnVisible);
+        window.removeEventListener("pagehide", flushOnScreenHide);
       };
     }
 
@@ -723,9 +1286,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   return;
                 }
                 if (location) {
+                  const acc =
+                    typeof location.accuracy === "number" && Number.isFinite(location.accuracy)
+                      ? location.accuracy
+                      : 50;
+                  if (!shouldAcceptGpsFix(latestCoordsRef.current, acc)) return;
                   const lat = Number(location.latitude.toFixed(6));
                   const lng = Number(location.longitude.toFixed(6));
-                  latestCoordsRef.current = { lat, lng };
+                  latestCoordsRef.current = { lat, lng, accuracy: acc, updatedAt: Date.now() };
                   setRadarGpsState("Background APK");
                   void sendHeartbeat(lat, lng);
                 }
@@ -780,11 +1348,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    const watchStartedAt = Date.now();
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
+        if (!isValidGpsPoint(pos.coords.latitude, pos.coords.longitude)) return;
+        const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 999;
+        if (
+          !shouldAcceptGpsFix(latestCoordsRef.current, acc, Date.now(), {
+            source: "browser",
+            isNativeApk: false,
+            watchElapsedMs: Date.now() - watchStartedAt,
+          })
+        ) {
+          return;
+        }
         const lat = Number(pos.coords.latitude.toFixed(6));
         const lng = Number(pos.coords.longitude.toFixed(6));
-        latestCoordsRef.current = { lat, lng };
+        const speedMps = computeGpsSpeedMps(
+          latestCoordsRef.current,
+          lat,
+          lng,
+          Date.now(),
+          pos.coords.speed
+        );
+        const sample: GpsFixSample = {
+          lat,
+          lng,
+          accuracy: acc,
+          updatedAt: Date.now(),
+          source: "browser",
+          speedMps,
+        };
+        latestCoordsRef.current = sample;
+        window.dispatchEvent(new CustomEvent("ludo:gps-fix", { detail: sample }));
         setRadarGpsState("Aktif");
         void sendHeartbeat(lat, lng);
       },
@@ -795,7 +1391,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setRadarGpsState("Mencari sinyal");
         }
       },
-      { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
     );
 
     const periodicTimer = setInterval(() => {
@@ -804,14 +1400,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           latestCoordsRef.current.lat,
           latestCoordsRef.current.lng
         );
+      } else {
+        void sendKeepAlivePing();
       }
-    }, 2000);
+      if (Date.now() - lastSentAtRef.current >= 12_000) {
+        void sendKeepAlivePing();
+      }
+    }, 1000);
+
+    const onNetworkOnline = () => {
+      reconnectAttempt = 0;
+      nextReconnectAt = 0;
+      appendLocalRadarDiagLog("OK", "Sinyal internet browser pulih, mengirim antrean...");
+      void flushOfflineWebPoints().then((ok) => {
+        if (ok) {
+          setRadarGpsState("Terhubung");
+        }
+      });
+    };
+
+    const onNetworkOffline = () => {
+      const qCount = getOfflineWebQueue().length;
+      setRadarGpsState(qCount > 0 ? `Mencari sinyal (antrean ${qCount})` : "Mencari sinyal");
+      appendLocalRadarDiagLog("WARN", "Internet browser terputus, menyimpan lokasi ke antrean offline");
+    };
+
+    const onWebHide = () => {
+      if (document.visibilityState === "hidden") {
+        flushOnScreenHide();
+      }
+    };
+    window.addEventListener("online", onNetworkOnline);
+    window.addEventListener("offline", onNetworkOffline);
+    document.addEventListener("visibilitychange", onWebHide);
+    window.addEventListener("pagehide", flushOnScreenHide);
 
     return () => {
       navigator.geolocation.clearWatch(watchId);
       clearInterval(periodicTimer);
+      window.removeEventListener("online", onNetworkOnline);
+      window.removeEventListener("offline", onNetworkOffline);
+      document.removeEventListener("visibilitychange", onWebHide);
+      window.removeEventListener("pagehide", flushOnScreenHide);
     };
-  }, [user, radarAlwaysOn, confirmAction, refreshApkPermissions, setRadarAlwaysOn]);
+  }, [user, authLoading, radarAlwaysOn, confirmAction, refreshApkPermissions, setRadarAlwaysOn]);
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -831,7 +1463,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       apkPermissions,
       refreshApkPermissions,
       requestApkBackgroundPermission,
+      requestApkLocationEnable,
+      requestApkExactAlarmPermission,
       requestApkBatteryUnrestricted,
+      startLiveRadarFlow,
+      stopLiveRadarFlow,
     }),
     [
       user,
@@ -849,7 +1485,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       apkPermissions,
       refreshApkPermissions,
       requestApkBackgroundPermission,
+      requestApkLocationEnable,
+      requestApkExactAlarmPermission,
       requestApkBatteryUnrestricted,
+      startLiveRadarFlow,
+      stopLiveRadarFlow,
     ]
   );
 
@@ -942,8 +1582,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       )}
-      {/* Prompt Izin Background GPS & Baterai Khusus APK Android */}
-      {showApkPrompt && apkPermissions && (
+      {/* Prompt Izin Selalu Izinkan & Aktifkan GPS Khusus APK Android */}
+      {showApkPrompt && apkPermissions && !apkUpdateRequired && (
         <div
           role="dialog"
           aria-modal="true"
@@ -957,10 +1597,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 </span>
                 <div>
                   <h3 className="text-base font-extrabold text-white">
-                    Aktifkan Radar Layar Mati
+                    Selalu Izinkan &amp; Aktifkan GPS
                   </h3>
                   <p className="text-xs text-zinc-400">
-                    Agar lokasi Anda tetap online (hijau) meski layar HP dikunci
+                    Wajib aktif agar posisi Live Radar sesuai keberadaan asli &amp; tetap online saat layar mati
                   </p>
                 </div>
               </div>
@@ -980,22 +1620,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               <div className="flex items-center justify-between rounded-2xl border border-zinc-800 bg-obsidian-950 p-3">
                 <div>
                   <p className="text-xs font-bold text-white">
-                    1. Lokasi Sepanjang Waktu &amp; Notifikasi
+                    1. Aktifkan GPS / Lokasi HP
                   </p>
                   <p className="text-[11px] text-zinc-400">
-                    {apkPermissions.backgroundLocation && apkPermissions.notifications
-                      ? "Sudah diizinkan sepanjang waktu."
-                      : "Wajib pilih 'Izinkan sepanjang waktu' agar GPS jalan di latar belakang."}
+                    {apkPermissions.locationEnabled !== false
+                      ? "GPS perangkat sudah menyala."
+                      : "GPS HP masih mati. Wajib nyalakan lokasi akurasi tinggi."}
                   </p>
                 </div>
                 <span
                   className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${
-                    apkPermissions.backgroundLocation && apkPermissions.notifications
+                    apkPermissions.locationEnabled !== false
                       ? "bg-emerald-500/20 text-emerald-300"
                       : "bg-red-500/20 text-red-300"
                   }`}
                 >
-                  {apkPermissions.backgroundLocation && apkPermissions.notifications
+                  {apkPermissions.locationEnabled !== false ? "AKTIF" : "MATI"}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between rounded-2xl border border-zinc-800 bg-obsidian-950 p-3">
+                <div>
+                  <p className="text-xs font-bold text-white">
+                    2. Selalu Izinkan Lokasi (Sepanjang Waktu)
+                  </p>
+                  <p className="text-[11px] text-zinc-400">
+                    {apkPermissions.fineLocation &&
+                    apkPermissions.backgroundLocation &&
+                    apkPermissions.notifications
+                      ? "Sudah diizinkan sepanjang waktu."
+                      : "Pilih Izin Lokasi -> 'Selalu izinkan / Izinkan sepanjang waktu'."}
+                  </p>
+                </div>
+                <span
+                  className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${
+                    apkPermissions.fineLocation &&
+                    apkPermissions.backgroundLocation &&
+                    apkPermissions.notifications
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : "bg-red-500/20 text-red-300"
+                  }`}
+                >
+                  {apkPermissions.fineLocation &&
+                  apkPermissions.backgroundLocation &&
+                  apkPermissions.notifications
                     ? "AKTIF"
                     : "BELUM"}
                 </span>
@@ -1004,12 +1672,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               <div className="flex items-center justify-between rounded-2xl border border-zinc-800 bg-obsidian-950 p-3">
                 <div>
                   <p className="text-xs font-bold text-white">
-                    2. Matikan Pembatasan Baterai
+                    3. Matikan Pembatasan Baterai
                   </p>
                   <p className="text-[11px] text-zinc-400">
                     {apkPermissions.ignoringBatteryOptimizations
                       ? "Optimasi baterai sudah dimatikan."
-                      : "Mencegah HP memutus internet radar saat layar mati."}
+                      : "Mencegah HP memutus GPS radar saat layar mati."}
                   </p>
                 </div>
                 <span
@@ -1024,9 +1692,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     : "BELUM"}
                 </span>
               </div>
+
+              {(apkPermissions.sdkInt ?? 0) >= 31 && (
+                <div className="flex items-center justify-between rounded-2xl border border-zinc-800 bg-obsidian-950 p-3">
+                  <div>
+                    <p className="text-xs font-bold text-white">
+                      4. Alarm Anti-Doze (Layar Mati Lama)
+                    </p>
+                    <p className="text-[11px] text-zinc-400">
+                      {apkPermissions.canScheduleExactAlarms !== false
+                        ? "Alarm penjadwalan tepat waktu sudah aktif."
+                        : "Agar tetap online & kirim GPS tiap 25 detik meski layar mati >3 menit."}
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${
+                      apkPermissions.canScheduleExactAlarms !== false
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-red-500/20 text-red-300"
+                    }`}
+                  >
+                    {apkPermissions.canScheduleExactAlarms !== false ? "AKTIF" : "BELUM"}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="mt-4 space-y-2">
+              {apkPermissions.locationEnabled === false && (
+                <button
+                  type="button"
+                  onClick={() => void requestApkLocationEnable()}
+                  className="w-full rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-lg"
+                >
+                  Aktifkan GPS / Lokasi HP Sekarang
+                </button>
+              )}
+
               {(!apkPermissions.backgroundLocation ||
                 !apkPermissions.notifications ||
                 !apkPermissions.fineLocation) && (
@@ -1035,7 +1737,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   onClick={() => void requestApkBackgroundPermission()}
                   className="w-full rounded-xl bg-gradient-to-r from-orange-500 to-red-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-glow"
                 >
-                  Izinkan Lokasi Sepanjang Waktu
+                  Selalu Izinkan Lokasi (Sepanjang Waktu)
                 </button>
               )}
 
@@ -1049,6 +1751,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 </button>
               )}
 
+              {(apkPermissions.sdkInt ?? 0) >= 31 &&
+                apkPermissions.canScheduleExactAlarms === false && (
+                  <button
+                    type="button"
+                    onClick={() => void requestApkExactAlarmPermission()}
+                    className="w-full rounded-xl border border-amber-500/50 bg-amber-600/90 px-4 py-2.5 text-xs font-extrabold text-white"
+                  >
+                    Izinkan Alarm Anti-Doze
+                  </button>
+                )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -1058,6 +1771,87 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 className="w-full rounded-xl border border-zinc-700 bg-obsidian-800 px-4 py-2 text-xs font-semibold text-zinc-300"
               >
                 Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Prompt Izin & Aktifkan GPS untuk Browser HP / PWA */}
+      {showWebLocationPrompt && !showApkPrompt && !apkUpdateRequired && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[107] flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <div className="w-full max-w-md rounded-t-3xl border border-orange-500/40 bg-obsidian-900 p-5 shadow-2xl sm:rounded-3xl">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-orange-500/15 text-orange-400">
+                  <ShieldCheck className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 className="text-base font-extrabold text-white">
+                    Selalu Izinkan &amp; Aktifkan GPS
+                  </h3>
+                  <p className="text-xs text-zinc-400">
+                    Diperlukan untuk membaca lokasi HP Anda secara akurat
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  webPromptDismissedRef.current = true;
+                  setShowWebLocationPrompt(false);
+                }}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mt-3 rounded-2xl border border-zinc-800 bg-obsidian-950 p-3 text-xs leading-relaxed text-zinc-300">
+              {webLocationHint}
+            </p>
+
+            <div className="mt-4 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!("geolocation" in navigator)) return;
+                  navigator.geolocation.getCurrentPosition(
+                    () => {
+                      setShowWebLocationPrompt(false);
+                      showToast("GPS aktif & lokasi diizinkan!", "success");
+                    },
+                    (err) => {
+                      if (err.code === err.PERMISSION_DENIED) {
+                        setWebLocationHint(
+                          "Izin masih diblokir. Buka Pengaturan Situs di browser (ikon gembok di sebelah URL) -> Izin -> Lokasi -> Selalu Izinkan, dan nyalakan GPS HP."
+                        );
+                      } else {
+                        setWebLocationHint(
+                          "Pastikan GPS / Lokasi di HP sudah aktif (mode Akurasi Tinggi), lalu tekan coba lagi."
+                        );
+                      }
+                    },
+                    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+                  );
+                }}
+                className="w-full rounded-xl bg-gradient-to-r from-orange-500 to-red-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-glow"
+              >
+                Selalu Izinkan &amp; Aktifkan GPS Sekarang
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  webPromptDismissedRef.current = true;
+                  setShowWebLocationPrompt(false);
+                }}
+                className="w-full rounded-xl border border-zinc-700 bg-obsidian-800 px-4 py-2 text-xs font-semibold text-zinc-300"
+              >
+                Nanti Saja
               </button>
             </div>
           </div>
