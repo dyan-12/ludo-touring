@@ -362,6 +362,49 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [refreshApkPermissions, showToast]);
 
   // Alur permintaan izin bertahap: minta 'When In Use' dulu, lalu arahkan ke 'Allow all the time'
+  const markServerOffline = useCallback(() => {
+    if (typeof window === "undefined") return;
+    fetch("/api/radar/heartbeat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+      body: JSON.stringify({
+        offline: true,
+        tracking_token: user?.tracking_token ?? undefined,
+      }),
+    }).catch(() => undefined);
+    window.dispatchEvent(
+      new CustomEvent("ludo:radar-status-changed", { detail: { online: false } })
+    );
+  }, [user?.tracking_token]);
+
+  const markServerOnlineNow = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const isTourMapPath = window.location.pathname.startsWith("/tours/");
+    const coords = latestCoordsRef.current;
+    fetch("/api/radar/heartbeat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        coords
+          ? {
+              lat: coords.lat,
+              lng: coords.lng,
+              map_open: isTourMapPath,
+              tracking_token: user?.tracking_token ?? undefined,
+            }
+          : {
+              keep_alive: true,
+              map_open: isTourMapPath,
+              tracking_token: user?.tracking_token ?? undefined,
+            }
+      ),
+    }).catch(() => undefined);
+    window.dispatchEvent(
+      new CustomEvent("ludo:radar-status-changed", { detail: { online: true } })
+    );
+  }, [user?.tracking_token]);
+
   const startLiveRadarFlow = useCallback(async (): Promise<boolean> => {
     const nativeRadar = getNativeRadarPlugin();
     if (nativeRadar) {
@@ -439,6 +482,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setRadarGpsState("Background APK (Native)");
         }
         setRadarAlwaysOn(true);
+        markServerOnlineNow();
         showToast("Live Radar Background diaktifkan!", "success");
         return true;
       } catch {
@@ -477,6 +521,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
           setRadarAlwaysOn(true);
           setRadarGpsState("Aktif");
+          markServerOnlineNow();
           showToast("Live Radar diaktifkan!", "success");
           resolve(true);
         },
@@ -494,10 +539,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
       );
     });
-  }, [confirmAction, setRadarAlwaysOn, showToast, user?.tracking_token]);
+  }, [confirmAction, markServerOnlineNow, setRadarAlwaysOn, showToast, user?.tracking_token]);
 
   const stopLiveRadarFlow = useCallback(async () => {
     setRadarAlwaysOn(false);
+    markServerOffline();
     try {
       await getNativeRadarPlugin()?.stopTracking({ manual: true });
     } catch {
@@ -505,7 +551,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     setRadarGpsState("Dijeda");
     showToast("Live Radar dihentikan.", "info");
-  }, [setRadarAlwaysOn, showToast]);
+  }, [markServerOffline, setRadarAlwaysOn, showToast]);
 
   const toggleWakeLock = useCallback(async () => {
     if (typeof navigator === "undefined" || !("wakeLock" in navigator)) {
@@ -721,9 +767,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Presence ping ringan agar Admin tahu member sedang membuka aplikasi
+  // Presence ping ringan agar Admin tahu member sedang membuka aplikasi (hanya saat Live Radar aktif)
   useEffect(() => {
-    if (!user) return;
+    if (!user || !radarAlwaysOn) return;
     const pingPresence = () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") {
         return;
@@ -734,7 +780,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       fetch("/api/presence", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ map_open: isTourMapPath }),
+        body: JSON.stringify({ map_open: isTourMapPath, radar_active: true }),
       }).catch(() => undefined);
     };
 
@@ -750,7 +796,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [user]);
+  }, [user, radarAlwaysOn]);
 
   // Pelacak Lokasi Global: Native Background Geolocation di Android APK, atau Web Geolocation di browser
   useEffect(() => {
@@ -1001,6 +1047,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             if (stopped) return;
             setRadarAlwaysOn(false);
             setRadarGpsState("Radar Diakhiri");
+            markServerOffline();
           });
           void Promise.resolve(maybeStopHandle)
             .then((h) => {
@@ -1135,6 +1182,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (st.stoppedManually) {
           setRadarAlwaysOn(false);
           setRadarGpsState("Radar Diakhiri");
+          markServerOffline();
           return;
         }
         if (allowPrompt && st.notificationTapped) {
@@ -1150,6 +1198,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setRadarAlwaysOn(false);
             await nativeRadar.stopTracking({ manual: true });
             setRadarGpsState("Radar Diakhiri");
+            markServerOffline();
             return;
           }
         }
@@ -1158,9 +1207,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           !st.serviceRunning &&
           Date.now() - initStartedAt > 4000
         ) {
-          // Jika service native berhenti dari notifikasi ('Akhiri Radar Touring'), otomatis nonaktifkan tombol Live Radar Background
+          // Jika service native berhenti dari notifikasi ('Akhiri Radar Touring'), otomatis nonaktifkan tombol Live Radar Background & tandai offline
           setRadarAlwaysOn(false);
           setRadarGpsState("Radar Diakhiri");
+          markServerOffline();
         }
       };
 
@@ -1390,7 +1440,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       document.removeEventListener("visibilitychange", onWebHide);
       window.removeEventListener("pagehide", flushOnScreenHide);
     };
-  }, [user, authLoading, radarAlwaysOn, confirmAction, refreshApkPermissions, setRadarAlwaysOn]);
+  }, [user, authLoading, radarAlwaysOn, confirmAction, markServerOffline, refreshApkPermissions, setRadarAlwaysOn]);
 
   const value = useMemo<AppContextValue>(
     () => ({

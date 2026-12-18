@@ -407,10 +407,19 @@ public class NativeRadarService extends Service {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             boolean manual = intent.getBooleanExtra("manual", true);
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            String tokenToOffline = (trackingToken != null && !trackingToken.isEmpty())
+                    ? trackingToken
+                    : prefs.getString("tracking_token", "");
+            String urlToOffline = (serverUrl != null && !serverUrl.isEmpty())
+                    ? serverUrl
+                    : prefs.getString("server_url", DEFAULT_SERVER_URL);
             prefs.edit()
                     .putBoolean("enabled", false)
                     .putBoolean("stopped_manually", manual)
                     .apply();
+            if (manual && tokenToOffline != null && !tokenToOffline.isEmpty()) {
+                RadarHeartbeatSender.postOfflineStatusAsync(this, urlToOffline, tokenToOffline);
+            }
             cancelDozeWakeAlarm();
             RadarWatchdogWorker.cancel(this);
             stopSelfCleanly();

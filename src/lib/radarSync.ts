@@ -104,3 +104,29 @@ export async function recordUserRadarKeepAlive(params: {
 
   return { updated: updatedRows.length, syncedAt: now.toISOString() };
 }
+
+/**
+ * Menandai user & seluruh kepesertaan touring aktif menjadi Offline (lingkaran peta merah) seketika
+ * saat tombol "Akhiri Radar Touring" / "Hentikan Live Radar" / "Jeda Radar" ditekan.
+ */
+export async function recordUserRadarOffline(params: { userId: number }) {
+  const now = new Date();
+  const offlineAt = new Date(now.getTime() - 60 * 60 * 1000);
+  const db = getDb();
+
+  await db
+    .update(users)
+    .set({
+      last_seen_at: null,
+      last_map_at: null,
+    })
+    .where(eq(users.id, params.userId));
+
+  const updatedRows = await db
+    .update(tourParticipants)
+    .set({ updated_at: offlineAt })
+    .where(eq(tourParticipants.user_id, params.userId))
+    .returning({ id: tourParticipants.id });
+
+  return { updated: updatedRows.length, syncedAt: now.toISOString() };
+}

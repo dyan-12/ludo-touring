@@ -3,7 +3,11 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { recordUserRadarKeepAlive, recordUserRadarLocation } from "@/lib/radarSync";
+import {
+  recordUserRadarKeepAlive,
+  recordUserRadarLocation,
+  recordUserRadarOffline,
+} from "@/lib/radarSync";
 import { cleanText, isNonZeroCoordinatePair, parseCoordinate } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +26,7 @@ export async function POST(req: Request) {
     let lng = validPair ? rawLng : null;
     const mapOpen = Boolean(body?.map_open);
     const keepAlive = Boolean(body?.keep_alive);
+    const goOffline = Boolean(body?.offline);
 
     let flushedCount = 0;
     if (Array.isArray(body?.points) && body.points.length > 0) {
@@ -47,7 +52,7 @@ export async function POST(req: Request) {
       }
     }
 
-    if ((lat === null || lng === null) && !keepAlive) {
+    if ((lat === null || lng === null) && !keepAlive && !goOffline) {
       return NextResponse.json(
         { error: "Koordinat GPS tidak valid." },
         { status: 400 }
@@ -76,6 +81,16 @@ export async function POST(req: Request) {
 
     if (!userId) {
       return NextResponse.json({ ok: false, updated: 0 }, { status: 401 });
+    }
+
+    if (goOffline) {
+      const offRes = await recordUserRadarOffline({ userId });
+      return NextResponse.json({
+        ok: true,
+        offline: true,
+        updated: offRes.updated,
+        synced_at: offRes.syncedAt,
+      });
     }
 
     const result =

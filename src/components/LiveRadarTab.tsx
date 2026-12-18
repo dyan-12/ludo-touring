@@ -427,23 +427,32 @@ export function LiveRadarTab({
     [participants]
   );
 
-  // Gabungkan koordinat GPS lokal real-time ke marker milik sendiri agar lingkaran radar bergerak instan seperti Google Maps tanpa menunggu roundtrip server
+  // Gabungkan koordinat GPS lokal & status aktif/nonaktif real-time ke marker milik sendiri agar lingkaran hijau/merah langsung berubah responsif tanpa menunggu delay server
   const liveParticipants = useMemo(() => {
-    if (!isJoined || !currentUserId || !liveMeFix) return participants;
+    if (!isJoined || !currentUserId) return participants;
+    const myOnlineNow = Boolean(radarAlwaysOn && radarActive && !isCompleted);
     let changed = false;
     const mapped = participants.map((p) => {
       if (p.user_id !== currentUserId) return p;
       changed = true;
+      if (myOnlineNow && liveMeFix) {
+        return {
+          ...p,
+          lat: liveMeFix.lat,
+          lng: liveMeFix.lng,
+          is_online: true,
+          raw_online: true,
+          updated_at: new Date(liveMeFix.updatedAt).toISOString(),
+        };
+      }
       return {
         ...p,
-        lat: liveMeFix.lat,
-        lng: liveMeFix.lng,
-        is_online: true,
-        updated_at: new Date(liveMeFix.updatedAt).toISOString(),
+        is_online: myOnlineNow,
+        raw_online: myOnlineNow,
       };
     });
     return changed ? mapped : participants;
-  }, [participants, isJoined, currentUserId, liveMeFix]);
+  }, [participants, isJoined, currentUserId, liveMeFix, radarAlwaysOn, radarActive, isCompleted]);
 
   useEffect(() => {
     for (const p of participants) {
@@ -712,17 +721,40 @@ export function LiveRadarTab({
     return () => document.removeEventListener("visibilitychange", handleVisibility);
   }, [isJoined, pushMyLocation, fetchRadarParticipants]);
 
-  // Pantau GPS berkelanjutan (Native APK Fused+GPS sebagai sumber utama, atau Web Geolocation) tiap 2 detik
+  // Saat status Live Radar berubah (mulai / akhiri) di luar tab, langsung segarkan peserta peta agar merah/hijau responsif
   useEffect(() => {
-    if (isJoined) {
+    if (typeof window === "undefined") return;
+    const onRadarStatusChanged = () => {
+      void fetchRadarParticipants();
+    };
+    window.addEventListener("ludo:radar-status-changed", onRadarStatusChanged);
+    return () => {
+      window.removeEventListener("ludo:radar-status-changed", onRadarStatusChanged);
+    };
+  }, [fetchRadarParticipants]);
+
+  // Pantau GPS berkelanjutan (Native APK Fused+GPS sebagai sumber utama, atau Web Geolocation)
+  useEffect(() => {
+    if (isJoined && radarAlwaysOn && radarActive && !isCompleted) {
       fetch("/api/presence", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ map_open: true }),
+        body: JSON.stringify({ map_open: true, radar_active: true }),
       }).catch(() => undefined);
     }
 
-    if (!radarActive) return;
+    // Jika radar dijeda/dihentikan atau belum aktif, tetap poll posisi & status online/offline anggota lain tiap 3 detik
+    if (!radarActive || !radarAlwaysOn || isCompleted) {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void fetchRadarParticipants();
+      }
+      const passivePoll = setInterval(() => {
+        if (typeof document === "undefined" || document.visibilityState === "visible") {
+          void fetchRadarParticipants();
+        }
+      }, 3000);
+      return () => clearInterval(passivePoll);
+    }
 
     watchStartedAtRef.current = Date.now();
     let disposed = false;
@@ -1086,7 +1118,27 @@ export function LiveRadarTab({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setRadarActive((prev) => !prev)}
+              onClick={() => {
+                const nextActive = !radarActive;
+                setRadarActive(nextActive);
+                if (!nextActive) {
+                  fetch("/api/radar/heartbeat", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    keepalive: true,
+                    body: JSON.stringify({
+                      offline: true,
+                      tracking_token: user?.tracking_token ?? undefined,
+                    }),
+                  }).catch(() => undefined);
+                  setGpsStatus("Live Radar Dijeda (Offline)");
+                } else {
+                  if (!radarAlwaysOn) {
+                    setRadarAlwaysOn(true);
+                  }
+                  void pushMyLocation(true);
+                }
+              }}
               className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-800 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-700"
             >
               {radarActive ? (

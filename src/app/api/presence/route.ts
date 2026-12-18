@@ -14,11 +14,19 @@ export async function POST(req: Request) {
     }
 
     let mapOpen = false;
+    let radarActive = true;
     try {
       const body = await req.json();
       mapOpen = Boolean(body?.map_open);
+      if (typeof body?.radar_active === "boolean") {
+        radarActive = body.radar_active;
+      }
     } catch {
       // body opsional
+    }
+
+    if (!radarActive) {
+      return NextResponse.json({ ok: true, skipped: true });
     }
 
     const now = new Date();

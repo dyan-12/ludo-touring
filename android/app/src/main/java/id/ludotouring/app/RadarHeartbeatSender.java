@@ -522,6 +522,46 @@ public final class RadarHeartbeatSender {
         return false;
     }
 
+    public static void postOfflineStatusAsync(Context ctx, String serverUrl, String token) {
+        if (ctx == null || token == null || token.trim().isEmpty()) return;
+        final Context appCtx = ctx.getApplicationContext();
+        final String cleanToken = token.trim();
+        final String baseUrl = (serverUrl == null || serverUrl.trim().isEmpty())
+                ? DEFAULT_SERVER_URL
+                : serverUrl.trim().replaceAll("/+$", "");
+
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(baseUrl + "/api/radar/heartbeat");
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("x-tracking-token", cleanToken);
+
+                JSONObject payload = new JSONObject();
+                payload.put("tracking_token", cleanToken);
+                payload.put("offline", true);
+
+                byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(bytes);
+                    os.flush();
+                }
+                conn.getResponseCode();
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        }).start();
+    }
+
     private static Location tryGrabFreshLastLocation(Context appCtx) {
         boolean hasFine = ContextCompat.checkSelfPermission(appCtx, Manifest.permission.ACCESS_FINE_LOCATION)
                 == PackageManager.PERMISSION_GRANTED;
