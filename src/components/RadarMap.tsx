@@ -37,6 +37,22 @@ export interface DestinationInfo {
 export interface RouteMetrics {
   distanceKm: number;
   durationMin: number;
+  heavyCount?: number;
+  moderateCount?: number;
+  roadworksCount?: number;
+}
+
+type CongestionLevel = "normal" | "moderate" | "heavy";
+
+interface RouteSegmentData {
+  level: CongestionLevel;
+  coords: [number, number][];
+}
+
+interface RoadworkPoint {
+  lat: number;
+  lng: number;
+  label: string;
 }
 
 interface NominatimHit {
@@ -86,17 +102,17 @@ const DEFAULT_CENTER: [number, number] = [-6.9175, 107.6191];
 const GOOGLE_TILE_MODES = {
   standard: {
     label: "Peta",
-    url: "https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
+    url: "https://mt{s}.google.com/vt/lyrs=m,traffic&x={x}&y={y}&z={z}",
     maxNativeZoom: 19,
   },
   satellite: {
     label: "Satelit",
-    url: "https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}",
+    url: "https://mt{s}.google.com/vt/lyrs=y,traffic&x={x}&y={y}&z={z}",
     maxNativeZoom: 19,
   },
   terrain: {
     label: "Medan",
-    url: "https://mt{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}",
+    url: "https://mt{s}.google.com/vt/lyrs=p,traffic&x={x}&y={y}&z={z}",
     maxNativeZoom: 15,
   },
 } as const;
@@ -138,14 +154,14 @@ function buildNodeIcon(node: RenderNode, headingDeg: number | null = null): L.Di
     node;
   const statusRingColor = isOnline ? "#22C55E" : "#EF4444";
   const outerBlueRing = isRoadCaptain
-    ? "border:3px solid #3B82F6;box-shadow:0 0 14px rgba(59,130,246,0.75);"
+    ? "border:3px solid #3B82F6;"
     : isMe
-    ? "border:2px solid #38BDF8;box-shadow:0 0 14px rgba(56,189,248,0.65);"
+    ? "border:2px solid #38BDF8;"
     : "";
   const meHeadingCone =
     isMe && headingDeg !== null
       ? `<span style="position:absolute;inset:-14px;transform:rotate(${headingDeg}deg);pointer-events:none;display:flex;align-items:flex-start;justify-content:center;">
-          <span style="width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:13px solid #38BDF8;filter:drop-shadow(0 0 4px rgba(56,189,248,0.9));"></span>
+          <span style="width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:13px solid #38BDF8;"></span>
         </span>`
       : "";
   const meHalo = isMe
@@ -171,7 +187,7 @@ function buildNodeIcon(node: RenderNode, headingDeg: number | null = null): L.Di
         <div style="position:relative;display:inline-flex;align-items:center;justify-content:center;border-radius:9999px;padding:2px;background:#09090B;${outerBlueRing}">
           ${meHalo}
           ${sosOverlay}
-          <div style="display:flex;align-items:center;gap:2px;border-radius:9999px;border:3px solid ${statusRingColor};background:#18181B;padding:2px;box-shadow:0 4px 12px rgba(0,0,0,0.65);">
+          <div style="display:flex;align-items:center;gap:2px;border-radius:9999px;border:3px solid ${statusRingColor};background:#18181B;padding:2px;">
             ${avatarA}
             <span style="margin-left:-8px;border-radius:9999px;border:1.5px solid #09090B;display:inline-flex;">${avatarB}</span>
           </div>
@@ -195,7 +211,7 @@ function buildNodeIcon(node: RenderNode, headingDeg: number | null = null): L.Di
         <div style="position:relative;z-index:2;width:${size - 4}px;height:${
       size - 4
     }px;border-radius:9999px;padding:2px;background:#09090B;display:flex;align-items:center;justify-content:center;${outerBlueRing}">
-          <div style="width:100%;height:100%;border-radius:9999px;border:3px solid ${statusRingColor};background:#18181B;overflow:hidden;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 10px rgba(0,0,0,0.6);">
+          <div style="width:100%;height:100%;border-radius:9999px;border:3px solid ${statusRingColor};background:#18181B;overflow:hidden;display:flex;align-items:center;justify-content:center;">
             ${innerAvatar}
           </div>
         </div>
@@ -208,9 +224,6 @@ function buildDestinationIcon(isReturnMode = false): L.DivIcon {
   const bg = isReturnMode
     ? "linear-gradient(135deg,#10B981,#0284C7)"
     : "linear-gradient(135deg,#F97316,#DC2626)";
-  const shadow = isReturnMode
-    ? "0 6px 16px rgba(16,185,129,0.75)"
-    : "0 6px 16px rgba(249,115,22,0.75)";
   const symbol = isReturnMode ? "⌂" : "★";
 
   return L.divIcon({
@@ -218,12 +231,21 @@ function buildDestinationIcon(isReturnMode = false): L.DivIcon {
     iconSize: [38, 38],
     iconAnchor: [19, 34],
     html: `
-      <div style="display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9999px;background:${bg};border:3px solid #FFFFFF;box-shadow:${shadow};color:#FFFFFF;font-size:${
+      <div style="display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9999px;background:${bg};border:3px solid #FFFFFF;color:#FFFFFF;font-size:${
         isReturnMode ? "18px" : "16px"
       };font-weight:900;">
         ${symbol}
       </div>
     `,
+  });
+}
+
+function buildRoadworkIcon(): L.DivIcon {
+  return L.divIcon({
+    className: "ludo-roadwork-marker",
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    html: `<div style="display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:8px;background:#F59E0B;border:2px solid #09090B;color:#09090B;font-size:14px;font-weight:900;">🚧</div>`,
   });
 }
 
@@ -252,7 +274,7 @@ function buildRouteArrowIcon(angleDeg: number, color: string): L.DivIcon {
     iconAnchor: [10, 10],
     html: `<div style="width:20px;height:20px;display:flex;align-items:center;justify-content:center;transform:rotate(${angleDeg.toFixed(
       1
-    )}deg);filter:drop-shadow(0 1px 2px rgba(0,0,0,0.85));">
+    )}deg);">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="${color}" stroke="#09090B" stroke-width="2">
         <polygon points="12,2 21,20 12,15 3,20" />
       </svg>
@@ -349,7 +371,16 @@ function LeafletMapCanvas({
   const fetchingRouteKeyRef = useRef<string>("");
   const lastRouteTargetRef = useRef<string>("");
   const routeCacheRef = useRef<
-    Map<string, { coords: [number, number][]; distanceKm: number; durationMin: number }>
+    Map<
+      string,
+      {
+        coords: [number, number][];
+        segments: RouteSegmentData[];
+        roadworks: RoadworkPoint[];
+        distanceKm: number;
+        durationMin: number;
+      }
+    >
   >(new Map());
   const lastValidOriginRef = useRef<{ lat: number; lng: number } | null>(null);
 
@@ -491,18 +522,24 @@ function LeafletMapCanvas({
       zoomControl: true,
       attributionControl: false,
       fadeAnimation: false,
-      zoomAnimation: false,
+      zoomAnimation: true,
+      zoomAnimationThreshold: 4,
+      markerZoomAnimation: true,
+      zoomSnap: 0.5,
+      zoomDelta: 0.5,
+      wheelDebounceTime: 40,
+      wheelPxPerZoomLevel: 60,
     });
 
     let switchedToFallback = false;
     let errorCount = 0;
 
-    // Pastikan updateWhenIdle false & maxNativeZoom sesuai agar peta tidak pernah hitam saat digeser/zoom
+    // Pastikan updateWhenIdle false & updateWhenZooming false agar zoom in/out responsif tanpa patah-patah
     const tileLayer = L.tileLayer(GOOGLE_TILE_MODES.standard.url, {
       subdomains: ["0", "1", "2", "3"],
       maxZoom: 20,
       maxNativeZoom: GOOGLE_TILE_MODES.standard.maxNativeZoom,
-      keepBuffer: 3,
+      keepBuffer: 2,
       updateWhenIdle: false,
       updateWhenZooming: false,
     }).addTo(map);
@@ -940,7 +977,9 @@ function LeafletMapCanvas({
       coords: [number, number][],
       distanceKm: number,
       durationMin: number,
-      dashed = false
+      dashed = false,
+      segments: RouteSegmentData[] = [],
+      roadworks: RoadworkPoint[] = []
     ) => {
       const layer = routeLayerRef.current;
       if (!layer) return;
@@ -952,6 +991,9 @@ function LeafletMapCanvas({
         ? "#FB923C"
         : "#38BDF8";
 
+      let heavyCount = 0;
+      let moderateCount = 0;
+
       if (dashed) {
         L.polyline(coords, {
           renderer: routeRenderer,
@@ -959,6 +1001,7 @@ function LeafletMapCanvas({
           weight: 4,
           dashArray: "8, 8",
           opacity: 0.9,
+          smoothFactor: 2.5,
           interactive: false,
         }).addTo(layer);
       } else {
@@ -967,6 +1010,7 @@ function LeafletMapCanvas({
           color: isReturnMode ? "#065F46" : "#1D4ED8",
           weight: 8,
           opacity: 0.45,
+          smoothFactor: 2.5,
           interactive: false,
         }).addTo(layer);
         L.polyline(coords, {
@@ -974,11 +1018,58 @@ function LeafletMapCanvas({
           color: isReturnMode ? "#10B981" : "#38BDF8",
           weight: 4.5,
           opacity: 0.95,
+          smoothFactor: 2.5,
           interactive: false,
         }).addTo(layer);
+
+        for (const seg of segments) {
+          if (seg.coords.length < 2) continue;
+          if (seg.level === "moderate") {
+            moderateCount += 1;
+            L.polyline(seg.coords, {
+              renderer: routeRenderer,
+              color: "#FACC15",
+              weight: 5.5,
+              opacity: 0.96,
+              smoothFactor: 2,
+              interactive: false,
+            }).addTo(layer);
+          } else if (seg.level === "heavy") {
+            heavyCount += 1;
+            L.polyline(seg.coords, {
+              renderer: routeRenderer,
+              color: "#EF4444",
+              weight: 6,
+              opacity: 0.98,
+              smoothFactor: 2,
+              interactive: false,
+            }).addTo(layer);
+          }
+        }
       }
+
+      for (const rw of roadworks) {
+        L.marker([rw.lat, rw.lng], {
+          icon: buildRoadworkIcon(),
+          zIndexOffset: 750,
+        })
+          .bindPopup(
+            `<div style="font-size:12px;font-weight:700;color:#FBBF24;">🚧 Perbaikan Jalan</div><div style="font-size:11px;color:#E4E4E7;margin-top:2px;">${escapeHtml(
+              rw.label
+            )}</div>`,
+            { className: "ludo-dark-popup" }
+          )
+          .addTo(layer);
+      }
+
       drawDirectionalArrows(layer, coords, arrowColor);
-      const metrics = { distanceKm, durationMin };
+      const metrics: RouteMetrics = {
+        distanceKm,
+        durationMin,
+        heavyCount,
+        moderateCount,
+        roadworksCount: roadworks.length,
+      };
       setLocalRouteInfo(metrics);
       onRouteInfoRef.current?.(metrics);
     };
@@ -1018,7 +1109,14 @@ function LeafletMapCanvas({
     if (cached) {
       drawnRouteKeyRef.current = key;
       drawnRouteOriginRef.current = { lat: originLat, lng: originLng };
-      drawPolylineCoords(cached.coords, cached.distanceKm, cached.durationMin, false);
+      drawPolylineCoords(
+        cached.coords,
+        cached.distanceKm,
+        cached.durationMin,
+        false,
+        cached.segments,
+        cached.roadworks
+      );
       return;
     }
 
@@ -1034,14 +1132,26 @@ function LeafletMapCanvas({
         if (!res.ok) throw new Error("Route proxy failed");
         const json = await res.json();
         const coords = json?.coords as [number, number][] | undefined;
+        const segments = Array.isArray(json?.segments)
+          ? (json.segments as RouteSegmentData[])
+          : [];
+        const roadworks = Array.isArray(json?.roadworks)
+          ? (json.roadworks as RoadworkPoint[])
+          : [];
 
         if (Array.isArray(coords) && coords.length > 1) {
           const distanceKm = Number(json.distanceKm ?? 0);
           const durationMin = Math.max(1, Number(json.durationMin ?? 1));
-          routeCacheRef.current.set(key, { coords, distanceKm, durationMin });
+          routeCacheRef.current.set(key, {
+            coords,
+            segments,
+            roadworks,
+            distanceKm,
+            durationMin,
+          });
           drawnRouteKeyRef.current = key;
           drawnRouteOriginRef.current = { lat: originLat, lng: originLng };
-          drawPolylineCoords(coords, distanceKm, durationMin, false);
+          drawPolylineCoords(coords, distanceKm, durationMin, false, segments, roadworks);
           return;
         }
         throw new Error("Empty route geometry");
@@ -1462,6 +1572,28 @@ function LeafletMapCanvas({
                 ? `${localRouteInfo.distanceKm} km • ~${localRouteInfo.durationMin} mnt`
                 : "Menghitung rute perjalanan..."}
             </p>
+            {localRouteInfo &&
+              ((localRouteInfo.heavyCount ?? 0) > 0 ||
+                (localRouteInfo.moderateCount ?? 0) > 0 ||
+                (localRouteInfo.roadworksCount ?? 0) > 0) && (
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                  {(localRouteInfo.heavyCount ?? 0) > 0 && (
+                    <span className="rounded bg-red-500/20 px-1.5 py-0.5 text-red-300">
+                      ● Macet Parah
+                    </span>
+                  )}
+                  {(localRouteInfo.moderateCount ?? 0) > 0 && (
+                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-300">
+                      ● Macet Sedang
+                    </span>
+                  )}
+                  {(localRouteInfo.roadworksCount ?? 0) > 0 && (
+                    <span className="rounded bg-orange-500/20 px-1.5 py-0.5 text-orange-300">
+                      🚧 {localRouteInfo.roadworksCount} Perbaikan Jalan
+                    </span>
+                  )}
+                </div>
+              )}
           </div>
           <a
             href={`https://www.google.com/maps/dir/?api=1&destination=${destLat},${destLng}&travelmode=driving`}

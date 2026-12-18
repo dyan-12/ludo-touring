@@ -97,6 +97,12 @@ button:active:not(:disabled) {
   font-family: inherit;
 }
 
+.leaflet-tile-pane,
+.leaflet-overlay-pane,
+.leaflet-marker-pane {
+  will-change: transform;
+}
+
 .leaflet-container img.leaflet-tile,
 .leaflet-container img.leaflet-marker-icon,
 .leaflet-container img.leaflet-marker-shadow {
