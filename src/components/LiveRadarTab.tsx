@@ -78,6 +78,7 @@ interface LiveRadarTabProps {
   participants: ParticipantItem[];
   onParticipantsSynced: (participants: ParticipantItem[]) => void;
   onTourTargetUpdated?: (next: TourTargetPatch) => void;
+  onTripFinished?: () => void;
 }
 
 export function LiveRadarTab({
@@ -97,6 +98,7 @@ export function LiveRadarTab({
   participants,
   onParticipantsSynced,
   onTourTargetUpdated,
+  onTripFinished,
 }: LiveRadarTabProps) {
   const {
     user,
@@ -166,8 +168,37 @@ export function LiveRadarTab({
 
   const handleSaveMapPin = useCallback(
     async (lat: number, lng: number) => {
-      if (!isRoadCaptain || savingDest || pickMode === "none") return;
-      const pickingMeeting = pickMode === "meeting";
+      if (!isRoadCaptain || savingDest) return;
+      const pickingMeeting =
+        pickMode === "meeting" || (pickMode === "none" && returnMode);
+      const prevPatch: TourTargetPatch = pickingMeeting
+        ? {
+            meeting_lat: meetingLat,
+            meeting_lng: meetingLng,
+            return_mode: returnMode,
+          }
+        : {
+            dest_lat: destLat,
+            dest_lng: destLng,
+          };
+
+      // Update pin & rute secara optimistik langsung saat peta diketuk agar terasa instan & responsif
+      setPickMode("none");
+      if (pickingMeeting) {
+        onTourTargetUpdated?.({
+          meeting_point: meetingPointName,
+          meeting_lat: lat,
+          meeting_lng: lng,
+          return_mode: true,
+        });
+      } else {
+        onTourTargetUpdated?.({
+          destination: destinationName,
+          dest_lat: lat,
+          dest_lng: lng,
+        });
+      }
+
       setSavingDest(true);
       try {
         const payload = pickingMeeting
@@ -181,6 +212,7 @@ export function LiveRadarTab({
         });
         const data = await res.json();
         if (!res.ok) {
+          onTourTargetUpdated?.(prevPatch);
           showToast(
             data?.error ?? "Gagal menyimpan titik koordinat peta.",
             "error"
@@ -210,8 +242,8 @@ export function LiveRadarTab({
             "success"
           );
         }
-        setPickMode("none");
       } catch {
+        onTourTargetUpdated?.(prevPatch);
         showToast("Koneksi gagal saat menyimpan titik lokasi.", "error");
       } finally {
         setSavingDest(false);
@@ -221,6 +253,11 @@ export function LiveRadarTab({
       isRoadCaptain,
       savingDest,
       pickMode,
+      returnMode,
+      meetingLat,
+      meetingLng,
+      destLat,
+      destLng,
       tourId,
       showToast,
       onTourTargetUpdated,
@@ -368,6 +405,7 @@ export function LiveRadarTab({
       setPickMode("none");
       setRouteInfo(null);
       showToast("Perjalanan touring resmi diselesaikan!", "success");
+      onTripFinished?.();
     } catch {
       showToast("Koneksi gagal saat menyelesaikan perjalanan.", "error");
     } finally {
@@ -381,6 +419,7 @@ export function LiveRadarTab({
     tourId,
     showToast,
     onTourTargetUpdated,
+    onTripFinished,
   ]);
 
   const sosList = useMemo(

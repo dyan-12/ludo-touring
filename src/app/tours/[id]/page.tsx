@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Calendar,
+  ClipboardList,
   Clock,
   Flag,
   Gauge,
@@ -28,6 +29,7 @@ import {
   type ParticipantItem,
 } from "@/components/ParticipantsTab";
 import { useApp } from "@/components/ToastProvider";
+import { TripDetailReport } from "@/components/TripDetailReport";
 import { getCachedEntry, invalidateCacheByPrefix, setCached } from "@/lib/cache";
 import {
   STATUS_META,
@@ -91,6 +93,7 @@ export default function TourDetailPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState<boolean>(false);
+  const [tripReportModalOpen, setTripReportModalOpen] = useState<boolean>(false);
 
   const loadDetail = useCallback(
     async (force = false) => {
@@ -284,6 +287,10 @@ export default function TourDetailPage() {
         `Status touring diubah menjadi ${STATUS_META[nextStatus].label}.`,
         "success"
       );
+      if (nextStatus === "completed") {
+        setTripReportModalOpen(true);
+        void loadDetail(true);
+      }
     } catch {
       setDetail((curr) =>
         curr ? { ...curr, tour: { ...curr.tour, status: prevStatus } } : curr
@@ -640,6 +647,16 @@ export default function TourDetailPage() {
                   {sosCount} SOS AKTIF
                 </button>
               )}
+              {tour.status === "completed" && (
+                <button
+                  type="button"
+                  onClick={() => setTripReportModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-xs font-extrabold text-emerald-300 transition hover:bg-emerald-600 hover:text-white"
+                >
+                  <ClipboardList className="h-3.5 w-3.5" />
+                  Lihat Detail Perjalanan
+                </button>
+              )}
             </div>
 
             <h1 className="text-xl font-extrabold text-white sm:text-2xl">
@@ -813,6 +830,10 @@ export default function TourDetailPage() {
           participants={participants}
           onParticipantsSynced={handleParticipantsSynced}
           onTourTargetUpdated={handleTourTargetUpdated}
+          onTripFinished={() => {
+            setTripReportModalOpen(true);
+            void loadDetail(true);
+          }}
         />
       )}
 
@@ -834,6 +855,32 @@ export default function TourDetailPage() {
           personalExpenses={personal_expenses}
           settlement={settlement}
           onUpdated={handleFinanceUpdated}
+        />
+      )}
+
+      {/* Ringkasan Detail Perjalanan Otomatis saat Touring Selesai */}
+      {tour.status === "completed" && (
+        <TripDetailReport
+          tour={tour}
+          participants={participants}
+          expenses={expenses}
+          contributions={contributions}
+          personalExpenses={personal_expenses}
+          settlement={settlement}
+        />
+      )}
+
+      {/* Modal Detail Perjalanan (otomatis terbuka saat menekan Selesaikan Perjalanan) */}
+      {tripReportModalOpen && (
+        <TripDetailReport
+          isModal
+          tour={tour}
+          participants={participants}
+          expenses={expenses}
+          contributions={contributions}
+          personalExpenses={personal_expenses}
+          settlement={settlement}
+          onClose={() => setTripReportModalOpen(false)}
         />
       )}
     </div>
