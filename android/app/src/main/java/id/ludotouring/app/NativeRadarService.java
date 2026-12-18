@@ -711,13 +711,13 @@ public class NativeRadarService extends Service {
                         acceptLocationIfBetter(location);
                     }
                 });
-                // Gunakan 1 sumber FusedLocationProviderClient dengan interval hemat daya & jarak min 2m agar chip GPS tidak panas
-                LocationRequest req = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 3000L)
+                // Gunakan 1 sumber FusedLocationProviderClient tanpa batching delay (0ms) agar lingkaran radar responsif saat bergerak tanpa membebani banyak provider
+                LocationRequest req = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000L)
                         .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
                         .setWaitForAccurateLocation(false)
-                        .setMinUpdateIntervalMillis(2500L)
-                        .setMinUpdateDistanceMeters(2f)
-                        .setMaxUpdateDelayMillis(5000L)
+                        .setMinUpdateIntervalMillis(1200L)
+                        .setMinUpdateDistanceMeters(0f)
+                        .setMaxUpdateDelayMillis(0L)
                         .build();
                 fusedLocationCallback = new LocationCallback() {
                     @Override

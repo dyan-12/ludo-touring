@@ -37,6 +37,8 @@ export interface RouteMetrics {
 interface RadarMapProps {
   participants: ParticipantItem[];
   currentUserId: number | null;
+  meHeadingDeg?: number | null;
+  meAccuracyMeters?: number | null;
   destination?: DestinationInfo | null;
   isRoadCaptain?: boolean;
   pickDestinationMode?: boolean;
@@ -110,7 +112,7 @@ function buildAvatarSpan(
   return `<span style="width:${sizePx}px;height:${sizePx}px;border-radius:9999px;background:#18181B;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;color:#FAFAFA;flex-shrink:0;">${initials}</span>`;
 }
 
-function buildNodeIcon(node: RenderNode): L.DivIcon {
+function buildNodeIcon(node: RenderNode, headingDeg: number | null = null): L.DivIcon {
   const { primary, partner, customPartnerName, isOnline, isSos, isRoadCaptain, isMe } =
     node;
   const statusRingColor = isOnline ? "#22C55E" : "#EF4444";
@@ -119,8 +121,14 @@ function buildNodeIcon(node: RenderNode): L.DivIcon {
     : isMe
     ? "border:2px solid #38BDF8;box-shadow:0 0 14px rgba(56,189,248,0.65);"
     : "";
+  const meHeadingCone =
+    isMe && headingDeg !== null
+      ? `<span style="position:absolute;inset:-14px;transform:rotate(${headingDeg}deg);pointer-events:none;display:flex;align-items:flex-start;justify-content:center;">
+          <span style="width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:13px solid #38BDF8;filter:drop-shadow(0 0 4px rgba(56,189,248,0.9));"></span>
+        </span>`
+      : "";
   const meHalo = isMe
-    ? `<span style="position:absolute;inset:-6px;border-radius:9999px;background:rgba(56,189,248,0.18);border:1.5px solid rgba(56,189,248,0.45);pointer-events:none;"></span>`
+    ? `<span style="position:absolute;inset:-7px;border-radius:9999px;background:rgba(56,189,248,0.18);border:1.5px solid rgba(56,189,248,0.45);pointer-events:none;"></span>${meHeadingCone}`
     : "";
 
   const sosOverlay = isSos
@@ -234,6 +242,8 @@ function buildRouteArrowIcon(angleDeg: number, color: string): L.DivIcon {
 interface LeafletCanvasProps {
   participants: ParticipantItem[];
   currentUserId: number | null;
+  meHeadingDeg: number | null;
+  meAccuracyMeters: number | null;
   destination: DestinationInfo | null;
   isRoadCaptain: boolean;
   pickDestinationMode: boolean;
@@ -249,6 +259,8 @@ interface LeafletCanvasProps {
 function LeafletMapCanvas({
   participants,
   currentUserId,
+  meHeadingDeg,
+  meAccuracyMeters,
   destination,
   isRoadCaptain,
   pickDestinationMode,
@@ -266,8 +278,19 @@ function LeafletMapCanvas({
   const fallbackTileRef = useRef<boolean>(false);
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const destMarkerRef = useRef<L.Marker | null>(null);
+  const meAccuracyCircleRef = useRef<L.Circle | null>(null);
   const riderMarkersRef = useRef<
-    Map<string, { marker: L.Marker; iconSig: string }>
+    Map<
+      string,
+      {
+        marker: L.Marker;
+        iconSig: string;
+        popupSig: string;
+        animRaf: number | null;
+        targetLat: number;
+        targetLng: number;
+      }
+    >
   >(new Map());
   const hasFittedRef = useRef<boolean>(false);
   const hasCenteredOnMeRef = useRef<boolean>(false);
@@ -476,7 +499,16 @@ function LeafletMapCanvas({
       cancelAnimationFrame(raf);
       clearTimeout(t1);
       resizeObserver?.disconnect();
+      markersSnapshot.forEach((entry) => {
+        if (entry.animRaf !== null) {
+          cancelAnimationFrame(entry.animRaf);
+        }
+      });
       markersSnapshot.clear();
+      if (meAccuracyCircleRef.current) {
+        meAccuracyCircleRef.current.remove();
+        meAccuracyCircleRef.current = null;
+      }
       destMarkerRef.current = null;
       map.remove();
       mapRef.current = null;
@@ -609,12 +641,16 @@ function LeafletMapCanvas({
         </div>
       `;
 
+      const quantizedHeading =
+        node.isMe && typeof meHeadingDeg === "number" && Number.isFinite(meHeadingDeg)
+          ? Math.round(meHeadingDeg / 12) * 12
+          : null;
       const partnerPart = node.partner
         ? `|${node.partner.name}|${node.partner.avatar_url ?? ""}`
         : `|${node.customPartnerName ?? ""}`;
       const iconSig = `${node.isRoadCaptain}|${node.isMe}|${node.isOnline}|${node.isSos}|${
-        node.primary.avatar_url ?? ""
-      }|${node.primary.name}${partnerPart}|${node.motorLabel}`;
+        quantizedHeading ?? ""
+      }|${node.primary.avatar_url ?? ""}|${node.primary.name}${partnerPart}|${node.motorLabel}`;
       const zOffset = node.isSos
         ? 1000
         : node.isRoadCaptain
@@ -626,31 +662,104 @@ function LeafletMapCanvas({
       const existing = riderMarkersRef.current.get(node.key);
       if (!existing) {
         const marker = L.marker(coords, {
-          icon: buildNodeIcon(node),
+          icon: buildNodeIcon(node, quantizedHeading),
           zIndexOffset: zOffset,
         })
           .bindPopup(popupHtml, { className: "ludo-dark-popup" })
           .addTo(map);
-        riderMarkersRef.current.set(node.key, { marker, iconSig });
+        riderMarkersRef.current.set(node.key, {
+          marker,
+          iconSig,
+          popupSig: popupHtml,
+          animRaf: null,
+          targetLat: coords[0],
+          targetLng: coords[1],
+        });
       } else {
-        existing.marker.setLatLng(coords);
+        if (existing.targetLat !== coords[0] || existing.targetLng !== coords[1]) {
+          existing.targetLat = coords[0];
+          existing.targetLng = coords[1];
+          const from = existing.marker.getLatLng();
+          const distM = calculateDistanceMeters(from.lat, from.lng, coords[0], coords[1]);
+          if (existing.animRaf !== null) {
+            cancelAnimationFrame(existing.animRaf);
+            existing.animRaf = null;
+          }
+          if (distM >= 0.5 && distM <= 600) {
+            const startLat = from.lat;
+            const startLng = from.lng;
+            const startTs = performance.now();
+            const durationMs = 450;
+            const step = (now: number) => {
+              const t = Math.min(1, (now - startTs) / durationMs);
+              const ease = 1 - (1 - t) * (1 - t);
+              const curLat = startLat + (coords[0] - startLat) * ease;
+              const curLng = startLng + (coords[1] - startLng) * ease;
+              existing.marker.setLatLng([curLat, curLng]);
+              if (node.isMe && meAccuracyCircleRef.current) {
+                meAccuracyCircleRef.current.setLatLng([curLat, curLng]);
+              }
+              if (t < 1) {
+                existing.animRaf = requestAnimationFrame(step);
+              } else {
+                existing.animRaf = null;
+              }
+            };
+            existing.animRaf = requestAnimationFrame(step);
+          } else {
+            existing.marker.setLatLng(coords);
+          }
+        }
         existing.marker.setZIndexOffset(zOffset);
         if (existing.iconSig !== iconSig) {
-          existing.marker.setIcon(buildNodeIcon(node));
+          existing.marker.setIcon(buildNodeIcon(node, quantizedHeading));
           existing.iconSig = iconSig;
         }
-        existing.marker.setPopupContent(popupHtml);
+        if (existing.popupSig !== popupHtml) {
+          existing.marker.setPopupContent(popupHtml);
+          existing.popupSig = popupHtml;
+        }
       }
     }
 
     for (const [key, entry] of Array.from(riderMarkersRef.current.entries())) {
       if (!activeKeys.has(key)) {
+        if (entry.animRaf !== null) {
+          cancelAnimationFrame(entry.animRaf);
+        }
         entry.marker.remove();
         riderMarkersRef.current.delete(key);
       }
     }
 
     const meNodeCurrent = renderNodes.find((n) => n.isMe);
+    if (
+      meNodeCurrent &&
+      typeof meAccuracyMeters === "number" &&
+      Number.isFinite(meAccuracyMeters) &&
+      meAccuracyMeters > 0 &&
+      meAccuracyMeters <= 120
+    ) {
+      const clampedRadius = Math.max(8, meAccuracyMeters);
+      if (!meAccuracyCircleRef.current) {
+        meAccuracyCircleRef.current = L.circle([meNodeCurrent.lat, meNodeCurrent.lng], {
+          radius: clampedRadius,
+          color: "#38BDF8",
+          weight: 1,
+          opacity: 0.45,
+          fillColor: "#38BDF8",
+          fillOpacity: 0.1,
+          interactive: false,
+        }).addTo(map);
+      } else {
+        meAccuracyCircleRef.current.setLatLng([meNodeCurrent.lat, meNodeCurrent.lng]);
+        meAccuracyCircleRef.current.setRadius(clampedRadius);
+      }
+    } else if (meAccuracyCircleRef.current) {
+      meAccuracyCircleRef.current.remove();
+      meAccuracyCircleRef.current = null;
+    }
+
     if (!hasFittedRef.current && bounds.length > 0) {
       if (meNodeCurrent) {
         map.setView([meNodeCurrent.lat, meNodeCurrent.lng], 16);
@@ -665,9 +774,9 @@ function LeafletMapCanvas({
       map.setView([meNodeCurrent.lat, meNodeCurrent.lng], Math.max(map.getZoom(), 16));
       hasCenteredOnMeRef.current = true;
     } else if (followMeRef.current && meNodeCurrent && !pickModeRef.current) {
-      map.panTo([meNodeCurrent.lat, meNodeCurrent.lng], { animate: true, duration: 0.6 });
+      map.panTo([meNodeCurrent.lat, meNodeCurrent.lng], { animate: true, duration: 0.45 });
     }
-  }, [renderNodes, hasDestinationCoords, destLat, destLng, destination?.name, isReturnMode, renderPaused]);
+  }, [renderNodes, meHeadingDeg, meAccuracyMeters, hasDestinationCoords, destLat, destLng, destination?.name, isReturnMode, renderPaused]);
 
   // Rute jalan terbaik (via proxy /api/route) yang selalu dipertahankan dan dilengkapi panah arah
   useEffect(() => {
@@ -1043,6 +1152,8 @@ function LeafletMapCanvas({
 export default function RadarMap({
   participants,
   currentUserId,
+  meHeadingDeg = null,
+  meAccuracyMeters = null,
   destination = null,
   isRoadCaptain = false,
   pickDestinationMode = false,
@@ -1074,6 +1185,8 @@ export default function RadarMap({
         key="fullscreen-map"
         participants={participants}
         currentUserId={currentUserId}
+        meHeadingDeg={meHeadingDeg}
+        meAccuracyMeters={meAccuracyMeters}
         destination={destination}
         isRoadCaptain={isRoadCaptain}
         pickDestinationMode={pickDestinationMode}
@@ -1093,6 +1206,8 @@ export default function RadarMap({
       key="inline-map"
       participants={participants}
       currentUserId={currentUserId}
+      meHeadingDeg={meHeadingDeg}
+      meAccuracyMeters={meAccuracyMeters}
       destination={destination}
       isRoadCaptain={isRoadCaptain}
       pickDestinationMode={pickDestinationMode}

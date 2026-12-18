@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  computeGpsBearingDeg,
   computeGpsSpeedMps,
   getAdaptiveRadarIntervalMs,
   getNativeRadarPlugin,
@@ -129,11 +130,13 @@ export function LiveRadarTab({
   const [sendingSos, setSendingSos] = useState<boolean>(false);
 
   const coordsRef = useRef<GpsFixSample | null>(null);
+  const [liveMeFix, setLiveMeFix] = useState<GpsFixSample | null>(null);
   const watchStartedAtRef = useRef<number>(Date.now());
   const lastPushAtRef = useRef<number>(0);
   const lastSentCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const lastPatchAtRef = useRef<number>(0);
   const lastStatusUiAtRef = useRef<number>(0);
+  const lastMapUiFixAtRef = useRef<number>(0);
   const knownParticipantIdsRef = useRef<Set<number>>(new Set());
   const [isAppVisible, setIsAppVisible] = useState<boolean>(
     typeof document === "undefined" ? true : document.visibilityState === "visible"
@@ -380,6 +383,24 @@ export function LiveRadarTab({
     [participants]
   );
 
+  // Gabungkan koordinat GPS lokal real-time ke marker milik sendiri agar lingkaran radar bergerak instan seperti Google Maps tanpa menunggu roundtrip server
+  const liveParticipants = useMemo(() => {
+    if (!isJoined || !currentUserId || !liveMeFix) return participants;
+    let changed = false;
+    const mapped = participants.map((p) => {
+      if (p.user_id !== currentUserId) return p;
+      changed = true;
+      return {
+        ...p,
+        lat: liveMeFix.lat,
+        lng: liveMeFix.lng,
+        is_online: true,
+        updated_at: new Date(liveMeFix.updatedAt).toISOString(),
+      };
+    });
+    return changed ? mapped : participants;
+  }, [participants, isJoined, currentUserId, liveMeFix]);
+
   useEffect(() => {
     for (const p of participants) {
       knownParticipantIdsRef.current.add(p.user_id);
@@ -434,7 +455,8 @@ export function LiveRadarTab({
       rawLng: number,
       rawAccuracy: number | undefined,
       source: "native" | "browser",
-      reportedSpeedMps?: number | null
+      reportedSpeedMps?: number | null,
+      reportedHeading?: number | null
     ): GpsFixSample | null => {
       if (!isValidGpsPoint(rawLat, rawLng)) {
         return coordsRef.current;
@@ -453,15 +475,22 @@ export function LiveRadarTab({
       ) {
         return coordsRef.current;
       }
+      const prevSample = coordsRef.current;
       const lat = Number(rawLat.toFixed(6));
       const lng = Number(rawLng.toFixed(6));
       const nowMs = Date.now();
       const speedMps = computeGpsSpeedMps(
-        coordsRef.current,
+        prevSample,
         lat,
         lng,
         nowMs,
         reportedSpeedMps
+      );
+      const heading = computeGpsBearingDeg(
+        prevSample,
+        lat,
+        lng,
+        reportedHeading
       );
       const next: GpsFixSample = {
         lat,
@@ -470,8 +499,20 @@ export function LiveRadarTab({
         updatedAt: nowMs,
         source,
         speedMps,
+        heading,
       };
       coordsRef.current = next;
+      const movedOnUi =
+        !prevSample ||
+        Math.abs(lat - prevSample.lat) >= 0.00001 ||
+        Math.abs(lng - prevSample.lng) >= 0.00001;
+      if (movedOnUi && nowMs - lastMapUiFixAtRef.current >= 650) {
+        lastMapUiFixAtRef.current = nowMs;
+        setLiveMeFix(next);
+      } else if (!prevSample) {
+        lastMapUiFixAtRef.current = nowMs;
+        setLiveMeFix(next);
+      }
       if (nowMs - lastStatusUiAtRef.current >= 2500) {
         lastStatusUiAtRef.current = nowMs;
         const speedKmh = Math.round(speedMps * 3.6);
@@ -500,7 +541,8 @@ export function LiveRadarTab({
         pos.coords.longitude,
         pos.coords.accuracy,
         "browser",
-        pos.coords.speed
+        pos.coords.speed,
+        pos.coords.heading
       ),
     [applySampleFix]
   );
@@ -734,8 +776,8 @@ export function LiveRadarTab({
       }
     }
 
-    // Di Android APK cukup dengarkan lokasi dari NativeRadarService (hindari watchPosition ganda yang bikin HP hangat)
-    if (!nativeRadar && isJoined && typeof window !== "undefined" && "geolocation" in navigator) {
+    // Aktifkan watchPosition hanya saat layar peta aktif & terbuka agar lingkaran radar bergerak responsif seperti Google Maps dan otomatis mati saat layar dimatikan
+    if (isJoined && isAppVisible && typeof window !== "undefined" && "geolocation" in navigator) {
       watchId = navigator.geolocation.watchPosition(
         (pos) => {
           applyGeoPosition(pos);
@@ -764,7 +806,7 @@ export function LiveRadarTab({
       } else {
         void fetchRadarParticipants();
       }
-    }, 2500);
+    }, 2000);
 
     return () => {
       disposed = true;
@@ -790,6 +832,7 @@ export function LiveRadarTab({
   }, [
     radarActive,
     isJoined,
+    isAppVisible,
     user?.tracking_token,
     radarAlwaysOn,
     setRadarAlwaysOn,
@@ -1192,8 +1235,10 @@ export function LiveRadarTab({
 
       {/* Peta Leaflet */}
       <RadarMap
-        participants={participants}
+        participants={liveParticipants}
         currentUserId={currentUserId}
+        meHeadingDeg={liveMeFix?.heading ?? null}
+        meAccuracyMeters={liveMeFix?.accuracy ?? null}
         destination={destinationProp}
         isRoadCaptain={isRoadCaptain}
         pickDestinationMode={pickMode !== "none"}

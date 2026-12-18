@@ -159,6 +159,45 @@ export interface GpsFixSample {
   updatedAt: number;
   source?: "native" | "browser";
   speedMps?: number;
+  heading?: number | null;
+}
+
+export function computeGpsBearingDeg(
+  prev: GpsFixSample | null,
+  nextLat: number,
+  nextLng: number,
+  reportedHeading?: number | null
+): number | null {
+  if (
+    typeof reportedHeading === "number" &&
+    Number.isFinite(reportedHeading) &&
+    reportedHeading >= 0 &&
+    reportedHeading <= 360
+  ) {
+    return Math.round(reportedHeading) % 360;
+  }
+  if (!prev) return null;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const toDeg = (rad: number) => (rad * 180) / Math.PI;
+  const R = 6371000;
+  const dLat = toRad(nextLat - prev.lat);
+  const dLng = toRad(nextLng - prev.lng);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(prev.lat)) *
+      Math.cos(toRad(nextLat)) *
+      Math.sin(dLng / 2) ** 2;
+  const distM = 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  if (!Number.isFinite(distM) || distM < 2.5) {
+    return typeof prev.heading === "number" ? prev.heading : null;
+  }
+  const phi1 = toRad(prev.lat);
+  const phi2 = toRad(nextLat);
+  const y = Math.sin(dLng) * Math.cos(phi2);
+  const x =
+    Math.cos(phi1) * Math.sin(phi2) -
+    Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLng);
+  return Math.round((toDeg(Math.atan2(y, x)) + 360) % 360);
 }
 
 export function computeGpsSpeedMps(
@@ -354,9 +393,9 @@ export function shouldAcceptGpsFix(
     return false;
   }
 
-  // Jika sebelumnya sudah ada fix native GPS yang masih segar (<= 20s), jangan timpa dengan WebView yang lebih kasar
-  if (prev.source === "native" && source === "browser" && ageMs <= 20_000) {
-    return nextAcc <= 35 && nextAcc + 8 < prev.accuracy;
+  // Jika native GPS baru saja mengirim fix (<= 3.5 detik), utamakan native; jika native jeda/diam > 3.5 detik, terima fix browser agar radar tetap responsif
+  if (prev.source === "native" && source === "browser" && ageMs <= 3_500) {
+    return nextAcc <= 35 && nextAcc + 5 < prev.accuracy;
   }
 
   if (nextAcc <= prev.accuracy + 15) {
