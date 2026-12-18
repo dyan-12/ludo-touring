@@ -7,12 +7,17 @@ import "leaflet/dist/leaflet.css";
 import {
   ArrowLeft,
   Compass,
+  CornerDownLeft,
   Crosshair,
   ExternalLink,
+  Flag,
   Layers,
   LocateFixed,
+  MapPin,
   Maximize2,
   Navigation,
+  Search,
+  X,
 } from "lucide-react";
 import {
   ARRIVAL_RADIUS_METERS,
@@ -34,6 +39,12 @@ export interface RouteMetrics {
   durationMin: number;
 }
 
+interface NominatimHit {
+  display_name: string;
+  lat: string;
+  lon: string;
+}
+
 interface RadarMapProps {
   participants: ParticipantItem[];
   currentUserId: number | null;
@@ -41,9 +52,16 @@ interface RadarMapProps {
   meAccuracyMeters?: number | null;
   destination?: DestinationInfo | null;
   isRoadCaptain?: boolean;
+  isCompleted?: boolean;
+  hasSavedDest?: boolean;
+  isReturnModeActive?: boolean;
+  savingDest?: boolean;
+  returningHome?: boolean;
   pickDestinationMode?: boolean;
   pickModePrompt?: string;
   renderPaused?: boolean;
+  onTogglePickMode?: () => void;
+  onContinueHome?: () => void;
   onPickDestination?: (lat: number, lng: number) => void;
   onRouteInfo?: (info: RouteMetrics | null) => void;
 }
@@ -249,12 +267,19 @@ interface LeafletCanvasProps {
   meAccuracyMeters: number | null;
   destination: DestinationInfo | null;
   isRoadCaptain: boolean;
+  isCompleted: boolean;
+  hasSavedDest: boolean;
+  isReturnModeActive: boolean;
+  savingDest: boolean;
+  returningHome: boolean;
   pickDestinationMode: boolean;
   pickModePrompt?: string;
   renderPaused: boolean;
   isFullScreen: boolean;
   onEnterFullScreen?: () => void;
   onExitFullScreen?: () => void;
+  onTogglePickMode?: () => void;
+  onContinueHome?: () => void;
   onPickDestination?: (lat: number, lng: number) => void;
   onRouteInfo?: (info: RouteMetrics | null) => void;
 }
@@ -266,12 +291,19 @@ function LeafletMapCanvas({
   meAccuracyMeters,
   destination,
   isRoadCaptain,
+  isCompleted,
+  hasSavedDest,
+  isReturnModeActive,
+  savingDest,
+  returningHome,
   pickDestinationMode,
   pickModePrompt,
   renderPaused,
   isFullScreen,
   onEnterFullScreen,
   onExitFullScreen,
+  onTogglePickMode,
+  onContinueHome,
   onPickDestination,
   onRouteInfo,
 }: LeafletCanvasProps) {
@@ -282,6 +314,7 @@ function LeafletMapCanvas({
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const routeRendererRef = useRef<L.Canvas | null>(null);
   const destMarkerRef = useRef<L.Marker | null>(null);
+  const searchMarkerRef = useRef<L.Marker | null>(null);
   const meAccuracyCircleRef = useRef<L.Circle | null>(null);
   const riderMarkersRef = useRef<
     Map<
@@ -302,6 +335,11 @@ function LeafletMapCanvas({
   const [mapStyle, setMapStyle] = useState<MapStyleKey>("standard");
   const [followMe, setFollowMe] = useState<boolean>(true);
   const [localRouteInfo, setLocalRouteInfo] = useState<RouteMetrics | null>(null);
+  const [searchOpen, setSearchOpen] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [searchingPlace, setSearchingPlace] = useState<boolean>(false);
+  const [searchHits, setSearchHits] = useState<NominatimHit[]>([]);
+  const [searchNoResult, setSearchNoResult] = useState<boolean>(false);
   const followMeRef = useRef<boolean>(true);
   followMeRef.current = followMe;
 
@@ -547,6 +585,10 @@ function LeafletMapCanvas({
       if (meAccuracyCircleRef.current) {
         meAccuracyCircleRef.current.remove();
         meAccuracyCircleRef.current = null;
+      }
+      if (searchMarkerRef.current) {
+        searchMarkerRef.current.remove();
+        searchMarkerRef.current = null;
       }
       destMarkerRef.current = null;
       map.remove();
@@ -1076,6 +1118,76 @@ function LeafletMapCanvas({
     setMapStyle(order[nextIdx]);
   };
 
+  const handleSearchLocation = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const q = searchQuery.trim();
+    if (!q || searchingPlace) return;
+    setSearchingPlace(true);
+    setSearchNoResult(false);
+    try {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 5000);
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&countrycodes=id&limit=5&q=${encodeURIComponent(
+          q
+        )}`,
+        { signal: ac.signal }
+      );
+      clearTimeout(timer);
+      if (res.ok) {
+        const list = (await res.json()) as NominatimHit[];
+        setSearchHits(Array.isArray(list) ? list : []);
+        setSearchNoResult(!Array.isArray(list) || list.length === 0);
+      } else {
+        setSearchHits([]);
+        setSearchNoResult(true);
+      }
+    } catch {
+      setSearchHits([]);
+      setSearchNoResult(true);
+    } finally {
+      setSearchingPlace(false);
+    }
+  };
+
+  const handleFocusSearchHit = (hit: NominatimHit) => {
+    const lat = Number(Number(hit.lat).toFixed(6));
+    const lng = Number(Number(hit.lon).toFixed(6));
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    const map = mapRef.current;
+    if (!map) return;
+
+    setFollowMe(false);
+    map.setView([lat, lng], Math.max(map.getZoom(), 15), { animate: true });
+
+    const shortName = hit.display_name.split(",").slice(0, 2).join(", ");
+    const pinIcon = L.divIcon({
+      className: "ludo-search-pin",
+      iconSize: [28, 28],
+      iconAnchor: [14, 26],
+      html: `<div style="display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:9999px;background:#0284C7;border:2.5px solid #FFF;box-shadow:0 4px 12px rgba(2,132,199,0.75);color:#FFF;font-size:12px;font-weight:900;">●</div>`,
+    });
+
+    if (!searchMarkerRef.current) {
+      searchMarkerRef.current = L.marker([lat, lng], {
+        icon: pinIcon,
+        zIndexOffset: 850,
+      })
+        .bindPopup(`<div style="font-size:12px;font-weight:700;color:#FAFAFA;">${escapeHtml(shortName)}</div>`, {
+          className: "ludo-dark-popup",
+        })
+        .addTo(map);
+    } else {
+      searchMarkerRef.current.setLatLng([lat, lng]);
+      searchMarkerRef.current.setPopupContent(
+        `<div style="font-size:12px;font-weight:700;color:#FAFAFA;">${escapeHtml(shortName)}</div>`
+      );
+    }
+    searchMarkerRef.current.openPopup();
+    setSearchHits([]);
+    setSearchNoResult(false);
+  };
+
   return (
     <div
       style={
@@ -1127,6 +1239,20 @@ function LeafletMapCanvas({
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
           <button
             type="button"
+            onClick={() => setSearchOpen((prev) => !prev)}
+            title="Cari lokasi di peta"
+            className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold shadow-lg transition ${
+              searchOpen
+                ? "border-orange-500 bg-orange-600 text-white"
+                : "border-zinc-700 bg-obsidian-900/95 text-zinc-100 hover:border-orange-500/60 hover:text-orange-300"
+            }`}
+          >
+            <Search className="h-3.5 w-3.5" />
+            Cari
+          </button>
+
+          <button
+            type="button"
             onClick={handleCycleMapStyle}
             title="Ganti tampilan Google Maps"
             className="flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-obsidian-900/95 px-2.5 py-1.5 text-xs font-semibold text-zinc-100 shadow-lg transition hover:border-sky-500/60 hover:text-sky-300"
@@ -1176,6 +1302,137 @@ function LeafletMapCanvas({
             </button>
           )}
         </div>
+
+        {/* Saat mode Fokus Map, tampilkan Geser Titik Tujuan & Lanjutkan Pulang langsung di dalam peta */}
+        {isFullScreen && isRoadCaptain && !isCompleted && (
+          <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+            {onTogglePickMode && (
+              <button
+                type="button"
+                disabled={savingDest}
+                onClick={onTogglePickMode}
+                className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold shadow-lg transition disabled:opacity-50 ${
+                  pickDestinationMode
+                    ? "border-orange-400 bg-orange-600 text-white"
+                    : "border-orange-500/50 bg-obsidian-900/95 text-orange-300 hover:bg-orange-600 hover:text-white"
+                }`}
+              >
+                <Flag className="h-3.5 w-3.5" />
+                {savingDest
+                  ? "Menyimpan..."
+                  : pickDestinationMode
+                  ? "Batal Pilih Titik"
+                  : isReturnModeActive
+                  ? "Geser Titik Kumpul"
+                  : hasSavedDest
+                  ? "Geser Titik Tujuan"
+                  : "Tentukan Titik di Peta"}
+              </button>
+            )}
+
+            {onContinueHome && (
+              <button
+                type="button"
+                disabled={returningHome || savingDest}
+                onClick={onContinueHome}
+                className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold shadow-lg transition disabled:opacity-50 ${
+                  isReturnModeActive
+                    ? "border-amber-500/60 bg-amber-500/25 text-amber-200 hover:bg-amber-500 hover:text-obsidian-950"
+                    : "border-emerald-500/50 bg-obsidian-900/95 text-emerald-300 hover:bg-emerald-600 hover:text-white"
+                }`}
+              >
+                <CornerDownLeft className="h-3.5 w-3.5" />
+                {returningHome
+                  ? "Memproses..."
+                  : isReturnModeActive
+                  ? "Kembali ke Tujuan Awal"
+                  : "Lanjutkan Pulang"}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Kotak Pencarian Lokasi di Peta */}
+        {searchOpen && (
+          <div className="pointer-events-auto w-72 max-w-[85vw] rounded-2xl border border-zinc-700 bg-obsidian-950/95 p-2.5 shadow-2xl sm:w-80">
+            <form onSubmit={(e) => void handleSearchLocation(e)} className="flex items-center gap-1.5">
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari tempat (SPBU, Ciater, Lembang)..."
+                  className="w-full rounded-xl border border-zinc-700 bg-obsidian-900 py-1.5 pl-8 pr-2.5 text-xs text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={searchingPlace}
+                className="shrink-0 rounded-xl bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+              >
+                {searchingPlace ? "..." : "Cari"}
+              </button>
+              <button
+                type="button"
+                aria-label="Tutup pencarian"
+                onClick={() => {
+                  setSearchOpen(false);
+                  setSearchHits([]);
+                  setSearchNoResult(false);
+                }}
+                className="shrink-0 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </form>
+
+            {searchNoResult && (
+              <p className="mt-2 px-1 text-[11px] text-zinc-400">
+                Lokasi tidak ditemukan. Coba kata kunci lebih spesifik.
+              </p>
+            )}
+
+            {searchHits.length > 0 && (
+              <div className="mt-2 max-h-44 space-y-1 overflow-y-auto rounded-xl border border-zinc-800 bg-obsidian-900 p-1">
+                {searchHits.map((hit, idx) => {
+                  const hitLat = Number(Number(hit.lat).toFixed(6));
+                  const hitLng = Number(Number(hit.lon).toFixed(6));
+                  return (
+                    <div
+                      key={`${hit.lat}-${hit.lon}-${idx}`}
+                      className="flex items-center justify-between gap-1.5 rounded-lg p-1.5 hover:bg-obsidian-800"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleFocusSearchHit(hit)}
+                        className="flex min-w-0 flex-1 items-start gap-1.5 text-left text-[11px] text-zinc-200"
+                      >
+                        <MapPin className="mt-0.5 h-3 w-3 shrink-0 text-sky-400" />
+                        <span className="line-clamp-2">{hit.display_name}</span>
+                      </button>
+                      {isRoadCaptain && !isCompleted && onPickDestination && Number.isFinite(hitLat) && Number.isFinite(hitLng) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleFocusSearchHit(hit);
+                            searchMarkerRef.current?.remove();
+                            searchMarkerRef.current = null;
+                            onPickDestination(hitLat, hitLng);
+                            setSearchOpen(false);
+                          }}
+                          className="shrink-0 rounded-lg bg-orange-600/90 px-2 py-1 text-[10px] font-bold text-white hover:bg-orange-500"
+                        >
+                          {isReturnModeActive ? "Set Tikum" : "Set Tujuan"}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {isRoadCaptain && pickDestinationMode && (
           <div className="pointer-events-none rounded-xl border border-orange-500/60 bg-orange-600/95 px-3 py-1.5 text-right text-xs font-bold text-white shadow-lg">
@@ -1236,9 +1493,16 @@ export default function RadarMap({
   meAccuracyMeters = null,
   destination = null,
   isRoadCaptain = false,
+  isCompleted = false,
+  hasSavedDest = false,
+  isReturnModeActive = false,
+  savingDest = false,
+  returningHome = false,
   pickDestinationMode = false,
   pickModePrompt,
   renderPaused = false,
+  onTogglePickMode,
+  onContinueHome,
   onPickDestination,
   onRouteInfo,
 }: RadarMapProps) {
@@ -1269,11 +1533,18 @@ export default function RadarMap({
         meAccuracyMeters={meAccuracyMeters}
         destination={destination}
         isRoadCaptain={isRoadCaptain}
+        isCompleted={isCompleted}
+        hasSavedDest={hasSavedDest}
+        isReturnModeActive={isReturnModeActive}
+        savingDest={savingDest}
+        returningHome={returningHome}
         pickDestinationMode={pickDestinationMode}
         pickModePrompt={pickModePrompt}
         renderPaused={renderPaused}
         isFullScreen={true}
         onExitFullScreen={() => setIsFullScreen(false)}
+        onTogglePickMode={onTogglePickMode}
+        onContinueHome={onContinueHome}
         onPickDestination={onPickDestination}
         onRouteInfo={onRouteInfo}
       />,
@@ -1290,11 +1561,18 @@ export default function RadarMap({
       meAccuracyMeters={meAccuracyMeters}
       destination={destination}
       isRoadCaptain={isRoadCaptain}
+      isCompleted={isCompleted}
+      hasSavedDest={hasSavedDest}
+      isReturnModeActive={isReturnModeActive}
+      savingDest={savingDest}
+      returningHome={returningHome}
       pickDestinationMode={pickDestinationMode}
       pickModePrompt={pickModePrompt}
       renderPaused={renderPaused}
       isFullScreen={false}
       onEnterFullScreen={() => setIsFullScreen(true)}
+      onTogglePickMode={onTogglePickMode}
+      onContinueHome={onContinueHome}
       onPickDestination={onPickDestination}
       onRouteInfo={onRouteInfo}
     />

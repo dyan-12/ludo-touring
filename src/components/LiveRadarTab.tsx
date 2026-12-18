@@ -1252,6 +1252,11 @@ export function LiveRadarTab({
         meAccuracyMeters={liveMeFix?.accuracy ?? null}
         destination={isCompleted ? null : destinationProp}
         isRoadCaptain={isRoadCaptain}
+        isCompleted={isCompleted}
+        hasSavedDest={destLat !== null}
+        isReturnModeActive={returnMode}
+        savingDest={savingDest}
+        returningHome={returningHome}
         pickDestinationMode={pickMode !== "none"}
         pickModePrompt={
           pickMode === "meeting"
@@ -1259,6 +1264,12 @@ export function LiveRadarTab({
             : "Ketuk titik lokasi tujuan akhir di peta"
         }
         renderPaused={!isAppVisible}
+        onTogglePickMode={() =>
+          setPickMode((prev) =>
+            prev !== "none" ? "none" : returnMode ? "meeting" : "dest"
+          )
+        }
+        onContinueHome={() => void handleContinueHome()}
         onPickDestination={(lat, lng) => void handleSaveMapPin(lat, lng)}
         onRouteInfo={setRouteInfo}
       />
