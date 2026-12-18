@@ -69,14 +69,17 @@ const GOOGLE_TILE_MODES = {
   standard: {
     label: "Peta",
     url: "https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
+    maxNativeZoom: 19,
   },
   satellite: {
     label: "Satelit",
     url: "https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}",
+    maxNativeZoom: 19,
   },
   terrain: {
     label: "Medan",
     url: "https://mt{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}",
+    maxNativeZoom: 15,
   },
 } as const;
 type MapStyleKey = keyof typeof GOOGLE_TILE_MODES;
@@ -277,6 +280,7 @@ function LeafletMapCanvas({
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const fallbackTileRef = useRef<boolean>(false);
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
+  const routeRendererRef = useRef<L.Canvas | null>(null);
   const destMarkerRef = useRef<L.Marker | null>(null);
   const meAccuracyCircleRef = useRef<L.Circle | null>(null);
   const riderMarkersRef = useRef<
@@ -294,6 +298,7 @@ function LeafletMapCanvas({
   >(new Map());
   const hasFittedRef = useRef<boolean>(false);
   const hasCenteredOnMeRef = useRef<boolean>(false);
+  const lastPanAtRef = useRef<number>(0);
   const [mapStyle, setMapStyle] = useState<MapStyleKey>("standard");
   const [followMe, setFollowMe] = useState<boolean>(true);
   const [localRouteInfo, setLocalRouteInfo] = useState<RouteMetrics | null>(null);
@@ -302,6 +307,7 @@ function LeafletMapCanvas({
 
   // State pengaman agar rute jalan biru TIDAK PERNAH hilang sebelum sampai tujuan
   const drawnRouteKeyRef = useRef<string>("");
+  const drawnRouteOriginRef = useRef<{ lat: number; lng: number } | null>(null);
   const fetchingRouteKeyRef = useRef<string>("");
   const lastRouteTargetRef = useRef<string>("");
   const routeCacheRef = useRef<
@@ -426,12 +432,18 @@ function LeafletMapCanvas({
   const destLat = destination?.lat ?? null;
   const destLng = destination?.lng ?? null;
   const isReturnMode = Boolean(destination?.isReturnMode);
-  const prevTargetSigRef = useRef<string>("");
-  const targetSig = `${isReturnMode ? "R" : "D"}:${destLat ?? ""},${destLng ?? ""}`;
-  if (prevTargetSigRef.current && prevTargetSigRef.current !== targetSig) {
+  const prevReturnModeRef = useRef<boolean>(isReturnMode);
+  if (prevReturnModeRef.current !== isReturnMode) {
     hasFittedRef.current = false;
+    prevReturnModeRef.current = isReturnMode;
   }
-  prevTargetSigRef.current = targetSig;
+
+  useEffect(() => {
+    if (isRoadCaptain && pickDestinationMode) {
+      setFollowMe(false);
+      mapRef.current?.stop();
+    }
+  }, [isRoadCaptain, pickDestinationMode]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -442,16 +454,20 @@ function LeafletMapCanvas({
       zoomControl: true,
       attributionControl: false,
       fadeAnimation: false,
+      zoomAnimation: false,
     });
 
     let switchedToFallback = false;
     let errorCount = 0;
 
+    // Pastikan updateWhenIdle false & maxNativeZoom sesuai agar peta tidak pernah hitam saat digeser/zoom
     const tileLayer = L.tileLayer(GOOGLE_TILE_MODES.standard.url, {
       subdomains: ["0", "1", "2", "3"],
       maxZoom: 20,
-      keepBuffer: 2,
-      updateWhenIdle: true,
+      maxNativeZoom: GOOGLE_TILE_MODES.standard.maxNativeZoom,
+      keepBuffer: 3,
+      updateWhenIdle: false,
+      updateWhenZooming: false,
     }).addTo(map);
     tileLayerRef.current = tileLayer;
 
@@ -461,7 +477,9 @@ function LeafletMapCanvas({
       if (errorCount >= 3) {
         switchedToFallback = true;
         fallbackTileRef.current = true;
+        tileLayer.options.maxNativeZoom = 18;
         tileLayer.setUrl(FALLBACK_TILE_URL);
+        tileLayer.redraw();
       }
     });
 
@@ -471,17 +489,29 @@ function LeafletMapCanvas({
       }
     });
 
+    // Renderer Canvas khusus rute dengan padding ekstra besar (1.5x viewport) agar garis biru tidak terpotong/hilang saat peta mengikuti perjalanan
+    const routeRenderer = L.canvas({ padding: 1.5 });
     const routeGroup = L.layerGroup().addTo(map);
     mapRef.current = map;
     routeLayerRef.current = routeGroup;
+    routeRendererRef.current = routeRenderer;
 
+    let lastW = containerRef.current.clientWidth;
+    let lastH = containerRef.current.clientHeight;
     const raf = requestAnimationFrame(() => map.invalidateSize({ animate: false }));
     const t1 = setTimeout(() => map.invalidateSize({ animate: false }), 180);
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(() => {
-        map.invalidateSize({ animate: false });
+      resizeObserver = new ResizeObserver((entries) => {
+        const rect = entries[0]?.contentRect;
+        const w = Math.round(rect?.width ?? containerRef.current?.clientWidth ?? 0);
+        const h = Math.round(rect?.height ?? containerRef.current?.clientHeight ?? 0);
+        if (w > 0 && h > 0 && (w !== lastW || h !== lastH)) {
+          lastW = w;
+          lastH = h;
+          map.invalidateSize({ animate: false });
+        }
       });
       resizeObserver.observe(containerRef.current);
     }
@@ -514,6 +544,7 @@ function LeafletMapCanvas({
       mapRef.current = null;
       tileLayerRef.current = null;
       routeLayerRef.current = null;
+      routeRendererRef.current = null;
       hasFittedRef.current = false;
       hasCenteredOnMeRef.current = false;
     };
@@ -522,7 +553,9 @@ function LeafletMapCanvas({
   useEffect(() => {
     const layer = tileLayerRef.current;
     if (!layer || fallbackTileRef.current) return;
+    layer.options.maxNativeZoom = GOOGLE_TILE_MODES[mapStyle].maxNativeZoom;
     layer.setUrl(GOOGLE_TILE_MODES[mapStyle].url);
+    layer.redraw();
   }, [mapStyle]);
 
   // Update marker member/boncengan secara mulus, dan pause rendering saat app tidak resumed/visible
@@ -774,7 +807,22 @@ function LeafletMapCanvas({
       map.setView([meNodeCurrent.lat, meNodeCurrent.lng], Math.max(map.getZoom(), 16));
       hasCenteredOnMeRef.current = true;
     } else if (followMeRef.current && meNodeCurrent && !pickModeRef.current) {
-      map.panTo([meNodeCurrent.lat, meNodeCurrent.lng], { animate: true, duration: 0.45 });
+      const nowMs = Date.now();
+      const center = map.getCenter();
+      const driftMeters = calculateDistanceMeters(
+        center.lat,
+        center.lng,
+        meNodeCurrent.lat,
+        meNodeCurrent.lng
+      );
+      // Throttle panTo agar animasi pan selesai tuntas dan event moveend/renderer tetap menggambar garis rute biru dengan mulus
+      if (driftMeters >= 3 && nowMs - lastPanAtRef.current >= 550) {
+        lastPanAtRef.current = nowMs;
+        map.panTo([meNodeCurrent.lat, meNodeCurrent.lng], {
+          animate: true,
+          duration: 0.35,
+        });
+      }
     }
   }, [renderNodes, meHeadingDeg, meAccuracyMeters, hasDestinationCoords, destLat, destLng, destination?.name, isReturnMode, renderPaused]);
 
@@ -788,6 +836,7 @@ function LeafletMapCanvas({
     }`;
     if (lastRouteTargetRef.current && lastRouteTargetRef.current !== currentTarget) {
       drawnRouteKeyRef.current = "";
+      drawnRouteOriginRef.current = null;
       fetchingRouteKeyRef.current = "";
     }
     lastRouteTargetRef.current = currentTarget;
@@ -801,6 +850,7 @@ function LeafletMapCanvas({
     ) {
       routeLayer.clearLayers();
       drawnRouteKeyRef.current = "";
+      drawnRouteOriginRef.current = null;
       fetchingRouteKeyRef.current = "";
       setLocalRouteInfo(null);
       onRouteInfoRef.current?.(null);
@@ -853,6 +903,7 @@ function LeafletMapCanvas({
       const layer = routeLayerRef.current;
       if (!layer) return;
       layer.clearLayers();
+      const routeRenderer = routeRendererRef.current ?? undefined;
       const arrowColor = isReturnMode
         ? "#34D399"
         : dashed
@@ -861,21 +912,27 @@ function LeafletMapCanvas({
 
       if (dashed) {
         L.polyline(coords, {
+          renderer: routeRenderer,
           color: isReturnMode ? "#34D399" : "#FB923C",
           weight: 4,
           dashArray: "8, 8",
           opacity: 0.9,
+          interactive: false,
         }).addTo(layer);
       } else {
         L.polyline(coords, {
+          renderer: routeRenderer,
           color: isReturnMode ? "#065F46" : "#1D4ED8",
           weight: 8,
           opacity: 0.45,
+          interactive: false,
         }).addTo(layer);
         L.polyline(coords, {
+          renderer: routeRenderer,
           color: isReturnMode ? "#10B981" : "#38BDF8",
           weight: 4.5,
           opacity: 0.95,
+          interactive: false,
         }).addTo(layer);
       }
       drawDirectionalArrows(layer, coords, arrowColor);
@@ -890,7 +947,27 @@ function LeafletMapCanvas({
     const dLng = Number(destLng.toFixed(6));
     const key = `${isReturnMode ? "R" : "D"}:${oLat},${oLng}->${dLat},${dLng}`;
 
-    // Jika rute untuk area ini sudah tergambar atau sedang diambil, pertahankan tanpa cancel
+    // Jika rute sudah tergambar untuk target ini dan rider bergerak < 250m, pertahankan garis yang ada agar tidak kedip/hilang di perjalanan
+    const prevDrawnOrigin = drawnRouteOriginRef.current;
+    const movedSinceLastRoute =
+      prevDrawnOrigin !== null
+        ? calculateDistanceMeters(
+            prevDrawnOrigin.lat,
+            prevDrawnOrigin.lng,
+            originLat,
+            originLng
+          )
+        : Infinity;
+
+    if (
+      drawnRouteKeyRef.current &&
+      drawnRouteKeyRef.current.endsWith(`->${dLat},${dLng}`) &&
+      drawnRouteKeyRef.current.startsWith(isReturnMode ? "R:" : "D:") &&
+      movedSinceLastRoute < 250
+    ) {
+      return;
+    }
+
     if (drawnRouteKeyRef.current === key || fetchingRouteKeyRef.current === key) {
       return;
     }
@@ -898,6 +975,7 @@ function LeafletMapCanvas({
     const cached = routeCacheRef.current.get(key);
     if (cached) {
       drawnRouteKeyRef.current = key;
+      drawnRouteOriginRef.current = { lat: originLat, lng: originLng };
       drawPolylineCoords(cached.coords, cached.distanceKm, cached.durationMin, false);
       return;
     }
@@ -920,6 +998,7 @@ function LeafletMapCanvas({
           const durationMin = Math.max(1, Number(json.durationMin ?? 1));
           routeCacheRef.current.set(key, { coords, distanceKm, durationMin });
           drawnRouteKeyRef.current = key;
+          drawnRouteOriginRef.current = { lat: originLat, lng: originLng };
           drawPolylineCoords(coords, distanceKm, durationMin, false);
           return;
         }

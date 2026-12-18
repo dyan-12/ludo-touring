@@ -263,13 +263,17 @@ export function LiveRadarTab({
       let targetMeetingLng = meetingLng;
 
       if (targetMeetingLat === null || targetMeetingLng === null) {
-        // Coba cari koordinat Titik Kumpul Pertama otomatis via Nominatim
+        // Coba cari koordinat Titik Kumpul Pertama otomatis via Nominatim (timeout 2.5 detik agar tidak macet)
         try {
+          const ac = new AbortController();
+          const timer = setTimeout(() => ac.abort(), 2500);
           const geoRes = await fetch(
             `https://nominatim.openstreetmap.org/search?format=json&countrycodes=id&limit=1&q=${encodeURIComponent(
               meetingPointName
-            )}`
+            )}`,
+            { signal: ac.signal }
           );
+          clearTimeout(timer);
           if (geoRes.ok) {
             const hits = (await geoRes.json()) as Array<{ lat: string; lon: string }>;
             if (Array.isArray(hits) && hits[0]) {
@@ -282,7 +286,7 @@ export function LiveRadarTab({
             }
           }
         } catch {
-          // Abaikan error geocoding; fallback ke pilih titik di peta
+          // Abaikan error/timeout geocoding; fallback ke pilih titik di peta
         }
       }
 
