@@ -205,8 +205,7 @@ export function getAdaptiveRadarIntervalMs(speedMps?: number | null): number {
       : 0;
   const speedKmh = safeMps * 3.6;
   if (speedKmh > 15) return 2000;
-  if (speedKmh < 3) return 3000;
-  return 2500;
+  return 3000;
 }
 
 const LOCAL_RADAR_LOG_KEY = "ludo_radar_diag_logs_v1";

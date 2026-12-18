@@ -922,7 +922,7 @@ export function LiveRadarTab({
               />
               <span className="text-sm font-bold text-white">
                 {radarActive
-                  ? "Live Radar Aktif (Adaptif 2–3 Detik)"
+                  ? "Live Radar Aktif (Adaptif 3 Detik)"
                   : "Live Radar Dijeda"}
               </span>
             </div>
