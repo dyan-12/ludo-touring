@@ -22,8 +22,7 @@
     </style>
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="android:windowBackground">@drawable/ludo_splash</item>
-        <item name="android:background">@drawable/ludo_splash</item>
+        <item name="android:windowBackground">@color/ludo_bg</item>
         <item name="android:statusBarColor">@color/ludo_bg</item>
         <item name="android:navigationBarColor">@color/ludo_bg</item>
         <item name="windowSplashScreenBackground">@color/ludo_bg</item>

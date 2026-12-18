@@ -47,6 +47,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        setTheme(R.style.AppTheme_NoActionBar);
         registerPlugin(NativeRadarPlugin.class);
         super.onCreate(savedInstanceState);
 
@@ -107,16 +108,19 @@ public class MainActivity extends BridgeActivity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
+        box.setBackgroundColor(Color.TRANSPARENT);
         int pad = dp(24);
         box.setPadding(pad, pad, pad, pad);
 
         ImageView logoView = new ImageView(this);
         logoView.setImageResource(R.drawable.ludo_logo);
         logoView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logoView.setBackgroundColor(Color.TRANSPARENT);
         LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(180), dp(180));
         logoView.setLayoutParams(logoLp);
 
         loadingSpinner = new ProgressBar(this);
+        loadingSpinner.setBackgroundColor(Color.TRANSPARENT);
         loadingSpinner.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#F97316")));
         LinearLayout.LayoutParams spinnerLp = new LinearLayout.LayoutParams(dp(36), dp(36));
         spinnerLp.topMargin = dp(18);
@@ -124,6 +128,7 @@ public class MainActivity extends BridgeActivity {
 
         loadingStatusText = new TextView(this);
         loadingStatusText.setText("Memuat aplikasi...");
+        loadingStatusText.setBackgroundColor(Color.TRANSPARENT);
         loadingStatusText.setTextColor(Color.parseColor("#A1A1AA"));
         loadingStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         loadingStatusText.setGravity(Gravity.CENTER);
