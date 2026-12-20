@@ -36,6 +36,9 @@ next-env.d.ts
 /android/app/build
 /android/local.properties
 *.apk
+*.keystore
+*.jks
+*.p12
 
 # Local ZettBOT draft
 revisi.md
