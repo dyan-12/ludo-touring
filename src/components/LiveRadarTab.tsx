@@ -301,22 +301,21 @@ export function LiveRadarTab({
       let targetMeetingLng = meetingLng;
 
       if (targetMeetingLat === null || targetMeetingLng === null) {
-        // Coba cari koordinat Titik Kumpul Pertama otomatis via Nominatim (timeout 2.5 detik agar tidak macet)
+        // Coba cari koordinat Titik Kumpul Pertama otomatis via /api/geocode (timeout 3 detik agar tidak macet)
         try {
           const ac = new AbortController();
-          const timer = setTimeout(() => ac.abort(), 2500);
+          const timer = setTimeout(() => ac.abort(), 3000);
           const geoRes = await fetch(
-            `https://nominatim.openstreetmap.org/search?format=json&countrycodes=id&limit=1&q=${encodeURIComponent(
-              meetingPointName
-            )}`,
+            `/api/geocode?q=${encodeURIComponent(meetingPointName)}`,
             { signal: ac.signal }
           );
           clearTimeout(timer);
           if (geoRes.ok) {
-            const hits = (await geoRes.json()) as Array<{ lat: string; lon: string }>;
-            if (Array.isArray(hits) && hits[0]) {
-              const parsedLat = Number(Number(hits[0].lat).toFixed(6));
-              const parsedLng = Number(Number(hits[0].lon).toFixed(6));
+            const json = await geoRes.json();
+            const firstHit = Array.isArray(json?.hits) ? json.hits[0] : null;
+            if (firstHit) {
+              const parsedLat = Number(Number(firstHit.lat).toFixed(6));
+              const parsedLng = Number(Number(firstHit.lng).toFixed(6));
               if (Number.isFinite(parsedLat) && Number.isFinite(parsedLng)) {
                 targetMeetingLat = parsedLat;
                 targetMeetingLng = parsedLng;

@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import {
+  AlertTriangle,
   ArrowLeft,
   Compass,
   CornerDownLeft,
@@ -16,6 +17,7 @@ import {
   MapPin,
   Maximize2,
   Navigation,
+  Route,
   Search,
   X,
 } from "lucide-react";
@@ -34,12 +36,28 @@ export interface DestinationInfo {
   isReturnMode?: boolean;
 }
 
+export interface TrafficAlertData {
+  level: "moderate" | "heavy";
+  distanceAheadMeters: number;
+  lat: number;
+  lng: number;
+  extraMinutes: number;
+}
+
+export interface AlternativeRouteData {
+  coords: [number, number][];
+  distanceKm: number;
+  durationMin: number;
+}
+
 export interface RouteMetrics {
   distanceKm: number;
   durationMin: number;
   heavyCount?: number;
   moderateCount?: number;
   roadworksCount?: number;
+  trafficAlert?: TrafficAlertData | null;
+  hasAlternative?: boolean;
 }
 
 type CongestionLevel = "normal" | "moderate" | "heavy";
@@ -55,10 +73,105 @@ interface RoadworkPoint {
   label: string;
 }
 
-interface NominatimHit {
-  display_name: string;
-  lat: string;
-  lon: string;
+interface GeocodeHit {
+  title: string;
+  displayName: string;
+  lat: number;
+  lng: number;
+  distanceKm: number | null;
+  source?: string;
+}
+
+interface ProjectedRoutePoint {
+  distanceMeters: number;
+  segIndex: number;
+  projLat: number;
+  projLng: number;
+  traveledRatio: number;
+}
+
+function projectPointOnPolyline(
+  lat: number,
+  lng: number,
+  coords: [number, number][]
+): ProjectedRoutePoint | null {
+  if (coords.length < 2) return null;
+
+  let bestDist = Infinity;
+  let bestSeg = 0;
+  let bestProjLat = coords[0][0];
+  let bestProjLng = coords[0][1];
+  let bestAlongMeters = 0;
+  let totalMeters = 0;
+
+  for (let i = 0; i < coords.length - 1; i++) {
+    const aLat = coords[i][0];
+    const aLng = coords[i][1];
+    const bLat = coords[i + 1][0];
+    const bLng = coords[i + 1][1];
+
+    const refLatRad = (((aLat + bLat) * 0.5) * Math.PI) / 180;
+    const scaleLng = 111320 * Math.cos(refLatRad);
+    const scaleLat = 111320;
+
+    const px = (lng - aLng) * scaleLng;
+    const py = (lat - aLat) * scaleLat;
+    const bx = (bLng - aLng) * scaleLng;
+    const by = (bLat - aLat) * scaleLat;
+
+    const segLenSq = bx * bx + by * by;
+    const segLen = Math.sqrt(segLenSq);
+    const t =
+      segLenSq > 0.0001
+        ? Math.max(0, Math.min(1, (px * bx + py * by) / segLenSq))
+        : 0;
+    const projX = bx * t;
+    const projY = by * t;
+    const dist = Math.hypot(px - projX, py - projY);
+
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestSeg = i;
+      bestProjLat = aLat + (bLat - aLat) * t;
+      bestProjLng = aLng + (bLng - aLng) * t;
+      bestAlongMeters = totalMeters + segLen * t;
+    }
+
+    totalMeters += segLen;
+  }
+
+  return {
+    distanceMeters: bestDist,
+    segIndex: bestSeg,
+    projLat: bestProjLat,
+    projLng: bestProjLng,
+    traveledRatio: totalMeters > 1 ? Math.min(0.99, bestAlongMeters / totalMeters) : 0,
+  };
+}
+
+function sliceCoordsAhead(
+  coords: [number, number][],
+  fromLat: number,
+  fromLng: number,
+  proj: ProjectedRoutePoint
+): [number, number][] {
+  const ahead: [number, number][] = [[fromLat, fromLng]];
+  if (calculateDistanceMeters(fromLat, fromLng, proj.projLat, proj.projLng) > 4) {
+    ahead.push([proj.projLat, proj.projLng]);
+  }
+  const tail = coords.slice(proj.segIndex + 1);
+  if (tail.length === 0) {
+    ahead.push(coords[coords.length - 1]);
+  } else {
+    ahead.push(...tail);
+  }
+  return ahead;
+}
+
+function formatDistanceAheadLabel(meters: number): string {
+  if (meters < 150) return "tepat di depan";
+  if (meters < 1000) return `~${Math.round(meters / 50) * 50} m di depan`;
+  return `~${(meters / 1000).toFixed(1)} km di depan`;
 }
 
 interface RadarMapProps {
@@ -117,6 +230,8 @@ const GOOGLE_TILE_MODES = {
   },
 } as const;
 type MapStyleKey = keyof typeof GOOGLE_TILE_MODES;
+const GOOGLE_TRAFFIC_OVERLAY_URL =
+  "https://mt{s}.google.com/vt/lyrs=h@159000000,traffic&style=3&x={x}&y={y}&z={z}";
 const FALLBACK_TILE_URL = "/api/map-tiles/{z}/{x}/{y}";
 
 function escapeHtml(raw: string | null | undefined): string {
@@ -332,6 +447,7 @@ function LeafletMapCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const trafficLayerRef = useRef<L.TileLayer | null>(null);
   const fallbackTileRef = useRef<boolean>(false);
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const routeRendererRef = useRef<L.Canvas | null>(null);
@@ -357,19 +473,39 @@ function LeafletMapCanvas({
   const [mapStyle, setMapStyle] = useState<MapStyleKey>("standard");
   const [followMe, setFollowMe] = useState<boolean>(true);
   const [localRouteInfo, setLocalRouteInfo] = useState<RouteMetrics | null>(null);
+  const [activeTrafficAlert, setActiveTrafficAlert] = useState<TrafficAlertData | null>(null);
+  const [activeRoadworks, setActiveRoadworks] = useState<RoadworkPoint[]>([]);
+  const [alternativeRoute, setAlternativeRoute] = useState<AlternativeRouteData | null>(null);
+  const [useAlternativeRoute, setUseAlternativeRoute] = useState<boolean>(false);
+  const [dismissedAlertKey, setDismissedAlertKey] = useState<string>("");
+  const [trafficRefreshTick, setTrafficRefreshTick] = useState<number>(0);
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [searchingPlace, setSearchingPlace] = useState<boolean>(false);
-  const [searchHits, setSearchHits] = useState<NominatimHit[]>([]);
+  const [searchHits, setSearchHits] = useState<GeocodeHit[]>([]);
   const [searchNoResult, setSearchNoResult] = useState<boolean>(false);
   const followMeRef = useRef<boolean>(true);
   followMeRef.current = followMe;
+  const meHeadingRef = useRef<number | null>(meHeadingDeg);
+  meHeadingRef.current = meHeadingDeg;
 
-  // State pengaman agar rute jalan biru TIDAK PERNAH hilang sebelum sampai tujuan
+  // State rute aktif untuk mengikuti jalan terbaik & rerouting cepat saat keluar jalur biru
   const drawnRouteKeyRef = useRef<string>("");
   const drawnRouteOriginRef = useRef<{ lat: number; lng: number } | null>(null);
   const fetchingRouteKeyRef = useRef<string>("");
+  const lastRerouteAttemptAtRef = useRef<number>(0);
   const lastRouteTargetRef = useRef<string>("");
+  const activeRouteRef = useRef<{
+    target: string;
+    coords: [number, number][];
+    segments: RouteSegmentData[];
+    roadworks: RoadworkPoint[];
+    trafficAlert: TrafficAlertData | null;
+    alternativeRoute: AlternativeRouteData | null;
+    distanceKm: number;
+    durationMin: number;
+    fetchedAt: number;
+  } | null>(null);
   const routeCacheRef = useRef<
     Map<
       string,
@@ -377,8 +513,11 @@ function LeafletMapCanvas({
         coords: [number, number][];
         segments: RouteSegmentData[];
         roadworks: RoadworkPoint[];
+        trafficAlert: TrafficAlertData | null;
+        alternativeRoute: AlternativeRouteData | null;
         distanceKm: number;
         durationMin: number;
+        fetchedAt: number;
       }
     >
   >(new Map());
@@ -545,6 +684,22 @@ function LeafletMapCanvas({
     }).addTo(map);
     tileLayerRef.current = tileLayer;
 
+    // Pane terpisah untuk Google Traffic real-time agar bisa refresh berkala tanpa memflash peta dasar
+    const trafficPane = map.createPane("trafficPane");
+    trafficPane.style.zIndex = "250";
+    trafficPane.style.pointerEvents = "none";
+    const trafficLayer = L.tileLayer(GOOGLE_TRAFFIC_OVERLAY_URL, {
+      pane: "trafficPane",
+      subdomains: ["0", "1", "2", "3"],
+      maxZoom: 20,
+      maxNativeZoom: 18,
+      opacity: 0.92,
+      keepBuffer: 1,
+      updateWhenIdle: false,
+      updateWhenZooming: false,
+    }).addTo(map);
+    trafficLayerRef.current = trafficLayer;
+
     tileLayer.on("tileerror", () => {
       if (switchedToFallback) return;
       errorCount += 1;
@@ -622,12 +777,27 @@ function LeafletMapCanvas({
       map.remove();
       mapRef.current = null;
       tileLayerRef.current = null;
+      trafficLayerRef.current = null;
       routeLayerRef.current = null;
       routeRendererRef.current = null;
       hasFittedRef.current = false;
       hasCenteredOnMeRef.current = false;
     };
   }, []);
+
+  // Segarkan data macet Google Maps & rute secara berkala tiap 60 detik saat peta aktif
+  useEffect(() => {
+    if (renderPaused || !hasDestinationCoords) return;
+    const timer = window.setInterval(() => {
+      setTrafficRefreshTick((t) => t + 1);
+      const tLayer = trafficLayerRef.current;
+      if (tLayer && !fallbackTileRef.current) {
+        const epoch = Math.floor(Date.now() / 60000);
+        tLayer.setUrl(`${GOOGLE_TRAFFIC_OVERLAY_URL}&_t=${epoch}`);
+      }
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, [renderPaused, hasDestinationCoords]);
 
   useEffect(() => {
     const layer = tileLayerRef.current;
@@ -905,7 +1075,7 @@ function LeafletMapCanvas({
     }
   }, [renderNodes, meHeadingDeg, meAccuracyMeters, hasDestinationCoords, destLat, destLng, destination?.name, isReturnMode, renderPaused]);
 
-  // Rute jalan terbaik (via proxy /api/route) yang selalu dipertahankan dan dilengkapi panah arah
+  // Rute jalan terbaik (via proxy /api/route) yang selalu menempel di jalan, auto-reroute saat menyimpang, & tampilkan macet real-time
   useEffect(() => {
     const routeLayer = routeLayerRef.current;
     if (!routeLayer || renderPaused) return;
@@ -917,6 +1087,12 @@ function LeafletMapCanvas({
       drawnRouteKeyRef.current = "";
       drawnRouteOriginRef.current = null;
       fetchingRouteKeyRef.current = "";
+      activeRouteRef.current = null;
+      setUseAlternativeRoute(false);
+      setAlternativeRoute(null);
+      setActiveTrafficAlert(null);
+      setActiveRoadworks([]);
+      setDismissedAlertKey("");
     }
     lastRouteTargetRef.current = currentTarget;
 
@@ -931,7 +1107,11 @@ function LeafletMapCanvas({
       drawnRouteKeyRef.current = "";
       drawnRouteOriginRef.current = null;
       fetchingRouteKeyRef.current = "";
+      activeRouteRef.current = null;
       setLocalRouteInfo(null);
+      setActiveTrafficAlert(null);
+      setActiveRoadworks([]);
+      setAlternativeRoute(null);
       onRouteInfoRef.current?.(null);
       return;
     }
@@ -963,8 +1143,13 @@ function LeafletMapCanvas({
       const step = Math.max(1, Math.floor(coords.length / (maxArrows + 1)));
       for (let i = step; i < coords.length - 1; i += step) {
         const ptA = coords[i];
-        const ptB = coords[Math.min(i + 1, coords.length - 1)];
-        const angle = computeBearingDeg(ptA[0], ptA[1], ptB[0], ptB[1]);
+        const ptB = Math.min(i + 1, coords.length - 1);
+        const angle = computeBearingDeg(
+          ptA[0],
+          ptA[1],
+          coords[ptB][0],
+          coords[ptB][1]
+        );
         L.marker(ptA, {
           icon: buildRouteArrowIcon(angle, arrowColor),
           interactive: false,
@@ -979,7 +1164,9 @@ function LeafletMapCanvas({
       durationMin: number,
       dashed = false,
       segments: RouteSegmentData[] = [],
-      roadworks: RoadworkPoint[] = []
+      roadworks: RoadworkPoint[] = [],
+      trafficAlert: TrafficAlertData | null = null,
+      altRoute: AlternativeRouteData | null = null
     ) => {
       const layer = routeLayerRef.current;
       if (!layer) return;
@@ -1001,24 +1188,25 @@ function LeafletMapCanvas({
           weight: 4,
           dashArray: "8, 8",
           opacity: 0.9,
-          smoothFactor: 2.5,
+          smoothFactor: 0.35,
           interactive: false,
         }).addTo(layer);
       } else {
+        // Garis jalan biru dengan smoothFactor rendah agar lengkungan/belokan jalan mengikuti jalan asli 100%
         L.polyline(coords, {
           renderer: routeRenderer,
           color: isReturnMode ? "#065F46" : "#1D4ED8",
-          weight: 8,
-          opacity: 0.45,
-          smoothFactor: 2.5,
+          weight: 6.5,
+          opacity: 0.42,
+          smoothFactor: 0.35,
           interactive: false,
         }).addTo(layer);
         L.polyline(coords, {
           renderer: routeRenderer,
           color: isReturnMode ? "#10B981" : "#38BDF8",
-          weight: 4.5,
-          opacity: 0.95,
-          smoothFactor: 2.5,
+          weight: 3.8,
+          opacity: 0.92,
+          smoothFactor: 0.35,
           interactive: false,
         }).addTo(layer);
 
@@ -1029,9 +1217,9 @@ function LeafletMapCanvas({
             L.polyline(seg.coords, {
               renderer: routeRenderer,
               color: "#FACC15",
-              weight: 5.5,
+              weight: 5,
               opacity: 0.96,
-              smoothFactor: 2,
+              smoothFactor: 0.35,
               interactive: false,
             }).addTo(layer);
           } else if (seg.level === "heavy") {
@@ -1039,9 +1227,9 @@ function LeafletMapCanvas({
             L.polyline(seg.coords, {
               renderer: routeRenderer,
               color: "#EF4444",
-              weight: 6,
+              weight: 5.5,
               opacity: 0.98,
-              smoothFactor: 2,
+              smoothFactor: 0.35,
               interactive: false,
             }).addTo(layer);
           }
@@ -1063,24 +1251,90 @@ function LeafletMapCanvas({
       }
 
       drawDirectionalArrows(layer, coords, arrowColor);
+
+      setActiveTrafficAlert(trafficAlert);
+      setActiveRoadworks(roadworks);
+      setAlternativeRoute(altRoute);
+
       const metrics: RouteMetrics = {
         distanceKm,
         durationMin,
         heavyCount,
         moderateCount,
         roadworksCount: roadworks.length,
+        trafficAlert,
+        hasAlternative: Boolean(altRoute),
       };
       setLocalRouteInfo(metrics);
       onRouteInfoRef.current?.(metrics);
     };
 
-    const oLat = Number(originLat.toFixed(3));
-    const oLng = Number(originLng.toFixed(3));
-    const dLat = Number(destLat.toFixed(6));
-    const dLng = Number(destLng.toFixed(6));
-    const key = `${isReturnMode ? "R" : "D"}:${oLat},${oLng}->${dLat},${dLng}`;
+    const renderWithRiderTrim = (
+      routeObj: NonNullable<typeof activeRouteRef.current>
+    ) => {
+      const baseCoords =
+        useAlternativeRoute && routeObj.alternativeRoute
+          ? routeObj.alternativeRoute.coords
+          : routeObj.coords;
+      const baseDist =
+        useAlternativeRoute && routeObj.alternativeRoute
+          ? routeObj.alternativeRoute.distanceKm
+          : routeObj.distanceKm;
+      const baseDur =
+        useAlternativeRoute && routeObj.alternativeRoute
+          ? routeObj.alternativeRoute.durationMin
+          : routeObj.durationMin;
+      const activeSegments = useAlternativeRoute ? [] : routeObj.segments;
+      const activeAlert = useAlternativeRoute ? null : routeObj.trafficAlert;
 
-    // Jika rute sudah tergambar untuk target ini dan rider bergerak < 250m, pertahankan garis yang ada agar tidak kedip/hilang di perjalanan
+      const proj = projectPointOnPolyline(originLat, originLng, baseCoords);
+      if (proj && proj.distanceMeters <= 38) {
+        const sliced = sliceCoordsAhead(baseCoords, originLat, originLng, proj);
+        const remRatio = Math.max(0.02, 1 - proj.traveledRatio);
+        const remDist = Number((baseDist * remRatio).toFixed(1));
+        const remDur = Math.max(1, Math.round(baseDur * remRatio));
+        const adjustedAlert = activeAlert
+          ? {
+              ...activeAlert,
+              distanceAheadMeters: Math.max(
+                0,
+                Math.round(
+                  calculateDistanceMeters(
+                    originLat,
+                    originLng,
+                    activeAlert.lat,
+                    activeAlert.lng
+                  )
+                )
+              ),
+            }
+          : null;
+        drawPolylineCoords(
+          sliced,
+          remDist,
+          remDur,
+          false,
+          activeSegments,
+          routeObj.roadworks,
+          adjustedAlert,
+          routeObj.alternativeRoute
+        );
+      } else {
+        drawPolylineCoords(
+          baseCoords,
+          baseDist,
+          baseDur,
+          false,
+          activeSegments,
+          routeObj.roadworks,
+          activeAlert,
+          routeObj.alternativeRoute
+        );
+      }
+    };
+
+    const nowMs = Date.now();
+    const currentActive = activeRouteRef.current;
     const prevDrawnOrigin = drawnRouteOriginRef.current;
     const movedSinceLastRoute =
       prevDrawnOrigin !== null
@@ -1092,41 +1346,74 @@ function LeafletMapCanvas({
           )
         : Infinity;
 
+    const projToActive =
+      currentActive && currentActive.target === currentTarget
+        ? projectPointOnPolyline(
+            originLat,
+            originLng,
+            useAlternativeRoute && currentActive.alternativeRoute
+              ? currentActive.alternativeRoute.coords
+              : currentActive.coords
+          )
+        : null;
+
+    const isOffRoute =
+      projToActive !== null && projToActive.distanceMeters > 38;
+    const routeAgeMs = currentActive ? nowMs - currentActive.fetchedAt : Infinity;
+
+    // Jika rute sudah aktif & rider masih di dalam lintasan biru (<= 38m), cukup potong lintasan yang sudah lewat tanpa spam fetch
     if (
-      drawnRouteKeyRef.current &&
-      drawnRouteKeyRef.current.endsWith(`->${dLat},${dLng}`) &&
-      drawnRouteKeyRef.current.startsWith(isReturnMode ? "R:" : "D:") &&
-      movedSinceLastRoute < 250
+      currentActive &&
+      currentActive.target === currentTarget &&
+      !isOffRoute &&
+      movedSinceLastRoute < 160 &&
+      routeAgeMs < 55000
     ) {
+      renderWithRiderTrim(currentActive);
       return;
     }
 
-    if (drawnRouteKeyRef.current === key || fetchingRouteKeyRef.current === key) {
+    // Anti-spam cooldown saat rerouting cepat ketika keluar jalur biru
+    if (isOffRoute && nowMs - lastRerouteAttemptAtRef.current < 3200) {
+      if (currentActive) {
+        renderWithRiderTrim(currentActive);
+      }
       return;
     }
 
-    const cached = routeCacheRef.current.get(key);
+    const oLat = Number(originLat.toFixed(4));
+    const oLng = Number(originLng.toFixed(4));
+    const dLat = Number(destLat.toFixed(6));
+    const dLng = Number(destLng.toFixed(6));
+    const key = `${isReturnMode ? "R" : "D"}:${oLat},${oLng}->${dLat},${dLng}@${trafficRefreshTick}`;
+
+    if (fetchingRouteKeyRef.current === key) {
+      return;
+    }
+
+    const cached = !isOffRoute ? routeCacheRef.current.get(key) : undefined;
     if (cached) {
+      const nextRouteObj = { target: currentTarget, ...cached };
+      activeRouteRef.current = nextRouteObj;
       drawnRouteKeyRef.current = key;
       drawnRouteOriginRef.current = { lat: originLat, lng: originLng };
-      drawPolylineCoords(
-        cached.coords,
-        cached.distanceKm,
-        cached.durationMin,
-        false,
-        cached.segments,
-        cached.roadworks
-      );
+      renderWithRiderTrim(nextRouteObj);
       return;
     }
 
     fetchingRouteKeyRef.current = key;
+    lastRerouteAttemptAtRef.current = nowMs;
 
     const loadBestRoute = async () => {
       try {
         const ac = new AbortController();
-        const timer = setTimeout(() => ac.abort(), 8000);
-        const url = `/api/route?oLat=${originLat}&oLng=${originLng}&dLat=${destLat}&dLng=${destLng}`;
+        const timer = setTimeout(() => ac.abort(), 8500);
+        const hDeg = meHeadingRef.current;
+        const bearingParam =
+          typeof hDeg === "number" && Number.isFinite(hDeg)
+            ? `&bearing=${Math.round(hDeg)}`
+            : "";
+        const url = `/api/route?oLat=${originLat}&oLng=${originLng}&dLat=${destLat}&dLng=${destLng}${bearingParam}`;
         const res = await fetch(url, { signal: ac.signal });
         clearTimeout(timer);
         if (!res.ok) throw new Error("Route proxy failed");
@@ -1138,26 +1425,34 @@ function LeafletMapCanvas({
         const roadworks = Array.isArray(json?.roadworks)
           ? (json.roadworks as RoadworkPoint[])
           : [];
+        const trafficAlert = (json?.trafficAlert ?? null) as TrafficAlertData | null;
+        const altRoute = (json?.alternativeRoute ?? null) as AlternativeRouteData | null;
 
         if (Array.isArray(coords) && coords.length > 1) {
           const distanceKm = Number(json.distanceKm ?? 0);
           const durationMin = Math.max(1, Number(json.durationMin ?? 1));
-          routeCacheRef.current.set(key, {
+          const routePayload = {
             coords,
             segments,
             roadworks,
+            trafficAlert,
+            alternativeRoute: altRoute,
             distanceKm,
             durationMin,
-          });
+            fetchedAt: Date.now(),
+          };
+          routeCacheRef.current.set(key, routePayload);
+          const nextActive = { target: currentTarget, ...routePayload };
+          activeRouteRef.current = nextActive;
           drawnRouteKeyRef.current = key;
           drawnRouteOriginRef.current = { lat: originLat, lng: originLng };
-          drawPolylineCoords(coords, distanceKm, durationMin, false, segments, roadworks);
+          renderWithRiderTrim(nextActive);
           return;
         }
         throw new Error("Empty route geometry");
       } catch {
-        // Hanya gambar garis cadangan bila belum ada rute yang sedang tampil
-        if (!drawnRouteKeyRef.current) {
+        // Hanya gambar garis lurus cadangan bila belum ada rute yang tampil sama sekali
+        if (!activeRouteRef.current) {
           const meters = calculateDistanceMeters(
             originLat,
             originLng,
@@ -1182,7 +1477,17 @@ function LeafletMapCanvas({
     };
 
     void loadBestRoute();
-  }, [originLat, originLng, hasDestinationCoords, destLat, destLng, isReturnMode, renderPaused]);
+  }, [
+    originLat,
+    originLng,
+    hasDestinationCoords,
+    destLat,
+    destLng,
+    isReturnMode,
+    renderPaused,
+    useAlternativeRoute,
+    trafficRefreshTick,
+  ]);
 
   const meNode = useMemo(
     () => renderNodes.find((n) => n.isMe) ?? null,
@@ -1219,70 +1524,103 @@ function LeafletMapCanvas({
     setMapStyle(order[nextIdx]);
   };
 
-  const handleSearchLocation = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    const q = searchQuery.trim();
-    if (!q || searchingPlace) return;
+  const runGeocodeLookup = async (rawQuery: string, signal?: AbortSignal) => {
+    const q = rawQuery.trim();
+    if (q.length < 2) {
+      setSearchHits([]);
+      setSearchNoResult(false);
+      return;
+    }
     setSearchingPlace(true);
     setSearchNoResult(false);
     try {
-      const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), 5000);
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&countrycodes=id&limit=5&q=${encodeURIComponent(
-          q
-        )}`,
-        { signal: ac.signal }
-      );
-      clearTimeout(timer);
+      const params = new URLSearchParams({ q });
+      if (originLat !== null && originLng !== null) {
+        params.set("lat", String(originLat));
+        params.set("lng", String(originLng));
+      }
+      const res = await fetch(`/api/geocode?${params.toString()}`, { signal });
       if (res.ok) {
-        const list = (await res.json()) as NominatimHit[];
-        setSearchHits(Array.isArray(list) ? list : []);
-        setSearchNoResult(!Array.isArray(list) || list.length === 0);
+        const json = await res.json();
+        const list = Array.isArray(json?.hits) ? (json.hits as GeocodeHit[]) : [];
+        setSearchHits(list);
+        setSearchNoResult(list.length === 0);
       } else {
         setSearchHits([]);
         setSearchNoResult(true);
       }
-    } catch {
-      setSearchHits([]);
-      setSearchNoResult(true);
+    } catch (err) {
+      if ((err as { name?: string })?.name !== "AbortError") {
+        setSearchHits([]);
+        setSearchNoResult(true);
+      }
     } finally {
       setSearchingPlace(false);
     }
   };
 
-  const handleFocusSearchHit = (hit: NominatimHit) => {
+  // Autocomplete pencarian alamat detail bergaya Google Maps (debounce 320ms)
+  useEffect(() => {
+    if (!searchOpen) return;
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) {
+      setSearchHits([]);
+      setSearchNoResult(false);
+      return;
+    }
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => {
+      void runGeocodeLookup(trimmed, ac.signal);
+    }, 320);
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchOpen, searchQuery]);
+
+  const handleSearchLocation = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const q = searchQuery.trim();
+    if (!q || searchingPlace) return;
+    await runGeocodeLookup(q);
+  };
+
+  const handleFocusSearchHit = (hit: GeocodeHit) => {
     const lat = Number(Number(hit.lat).toFixed(6));
-    const lng = Number(Number(hit.lon).toFixed(6));
+    const lng = Number(Number(hit.lng).toFixed(6));
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
     const map = mapRef.current;
     if (!map) return;
 
     setFollowMe(false);
-    map.setView([lat, lng], Math.max(map.getZoom(), 15), { animate: true });
+    map.setView([lat, lng], Math.max(map.getZoom(), 17), { animate: true });
 
-    const shortName = hit.display_name.split(",").slice(0, 2).join(", ");
     const pinIcon = L.divIcon({
       className: "ludo-search-pin",
       iconSize: [28, 28],
       iconAnchor: [14, 26],
-      html: `<div style="display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:9999px;background:#0284C7;border:2.5px solid #FFF;box-shadow:0 4px 12px rgba(2,132,199,0.75);color:#FFF;font-size:12px;font-weight:900;">●</div>`,
+      html: `<div style="display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:9999px;background:#0284C7;border:2.5px solid #FFF;color:#FFF;font-size:12px;font-weight:900;">●</div>`,
     });
+
+    const popupHtml = `<div style="min-width:160px;font-family:system-ui,sans-serif;"><div style="font-size:12px;font-weight:800;color:#38BDF8;">${escapeHtml(
+      hit.title
+    )}</div><div style="font-size:11px;color:#E4E4E7;margin-top:2px;">${escapeHtml(
+      hit.displayName
+    )}</div></div>`;
 
     if (!searchMarkerRef.current) {
       searchMarkerRef.current = L.marker([lat, lng], {
         icon: pinIcon,
         zIndexOffset: 850,
       })
-        .bindPopup(`<div style="font-size:12px;font-weight:700;color:#FAFAFA;">${escapeHtml(shortName)}</div>`, {
+        .bindPopup(popupHtml, {
           className: "ludo-dark-popup",
         })
         .addTo(map);
     } else {
       searchMarkerRef.current.setLatLng([lat, lng]);
-      searchMarkerRef.current.setPopupContent(
-        `<div style="font-size:12px;font-weight:700;color:#FAFAFA;">${escapeHtml(shortName)}</div>`
-      );
+      searchMarkerRef.current.setPopupContent(popupHtml);
     }
     searchMarkerRef.current.openPopup();
     setSearchHits([]);
@@ -1477,7 +1815,7 @@ function LeafletMapCanvas({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari tempat (SPBU, Ciater, Lembang)..."
+                  placeholder="Ketik alamat detail, jalan, atau tempat..."
                   className="w-full rounded-xl border border-zinc-700 bg-obsidian-900 py-1.5 pl-8 pr-2.5 text-xs text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none"
                 />
               </div>
@@ -1504,27 +1842,39 @@ function LeafletMapCanvas({
 
             {searchNoResult && (
               <p className="mt-2 px-1 text-[11px] text-zinc-400">
-                Lokasi tidak ditemukan. Coba kata kunci lebih spesifik.
+                Alamat tidak ditemukan. Coba sertakan nama kota atau kecamatan.
               </p>
             )}
 
             {searchHits.length > 0 && (
-              <div className="mt-2 max-h-44 space-y-1 overflow-y-auto rounded-xl border border-zinc-800 bg-obsidian-900 p-1">
+              <div className="mt-2 max-h-52 space-y-1 overflow-y-auto rounded-xl border border-zinc-800 bg-obsidian-900 p-1">
                 {searchHits.map((hit, idx) => {
                   const hitLat = Number(Number(hit.lat).toFixed(6));
-                  const hitLng = Number(Number(hit.lon).toFixed(6));
+                  const hitLng = Number(Number(hit.lng).toFixed(6));
                   return (
                     <div
-                      key={`${hit.lat}-${hit.lon}-${idx}`}
+                      key={`${hit.lat}-${hit.lng}-${idx}`}
                       className="flex items-center justify-between gap-1.5 rounded-lg p-1.5 hover:bg-obsidian-800"
                     >
                       <button
                         type="button"
                         onClick={() => handleFocusSearchHit(hit)}
-                        className="flex min-w-0 flex-1 items-start gap-1.5 text-left text-[11px] text-zinc-200"
+                        className="flex min-w-0 flex-1 items-start gap-1.5 text-left"
                       >
-                        <MapPin className="mt-0.5 h-3 w-3 shrink-0 text-sky-400" />
-                        <span className="line-clamp-2">{hit.display_name}</span>
+                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[11px] font-bold text-zinc-100">
+                            {hit.title}
+                            {hit.distanceKm !== null && (
+                              <span className="ml-1.5 font-semibold text-sky-400">
+                                ({hit.distanceKm} km)
+                              </span>
+                            )}
+                          </span>
+                          <span className="line-clamp-2 block text-[10px] text-zinc-400">
+                            {hit.displayName}
+                          </span>
+                        </span>
                       </button>
                       {isRoadCaptain && !isCompleted && onPickDestination && Number.isFinite(hitLat) && Number.isFinite(hitLng) && (
                         <button
@@ -1556,6 +1906,101 @@ function LeafletMapCanvas({
         )}
       </div>
 
+      {/* Pemberitahuan Macet & Perbaikan Jalan Responsif ala Google Maps */}
+      {hasDestinationCoords &&
+        destLat !== null &&
+        destLng !== null &&
+        (activeTrafficAlert || activeRoadworks.length > 0) &&
+        (() => {
+          const alertKey = activeTrafficAlert
+            ? `${activeTrafficAlert.level}:${activeTrafficAlert.lat.toFixed(3)},${activeTrafficAlert.lng.toFixed(3)}`
+            : `rw:${activeRoadworks[0]?.lat.toFixed(3)},${activeRoadworks[0]?.lng.toFixed(3)}`;
+          if (dismissedAlertKey === alertKey) return null;
+
+          const isHeavy = activeTrafficAlert?.level === "heavy";
+          const isMod = activeTrafficAlert?.level === "moderate";
+          const focusLat = activeTrafficAlert?.lat ?? activeRoadworks[0]?.lat;
+          const focusLng = activeTrafficAlert?.lng ?? activeRoadworks[0]?.lng;
+          const distLabel = activeTrafficAlert
+            ? formatDistanceAheadLabel(activeTrafficAlert.distanceAheadMeters)
+            : `${activeRoadworks.length} titik di jalur rute`;
+
+          return (
+            <div
+              className={`absolute left-3 right-3 z-[1100] flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3 py-2 shadow-2xl ${
+                isFullScreen ? "bottom-[5.25rem]" : "bottom-[4.75rem]"
+              } ${
+                isHeavy
+                  ? "border-red-500/70 bg-red-950/95 text-red-100"
+                  : isMod
+                  ? "border-amber-500/70 bg-amber-950/95 text-amber-100"
+                  : "border-orange-500/70 bg-orange-950/95 text-orange-100"
+              }`}
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <AlertTriangle
+                  className={`h-4 w-4 shrink-0 ${
+                    isHeavy
+                      ? "text-red-400"
+                      : isMod
+                      ? "text-amber-400"
+                      : "text-orange-400"
+                  }`}
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[11px] font-extrabold">
+                    {isHeavy
+                      ? `Macet Parah ${distLabel}`
+                      : isMod
+                      ? `Lalu Lintas Padat ${distLabel}`
+                      : `Perbaikan Jalan (${distLabel})`}
+                  </p>
+                  <p className="truncate text-[10px] opacity-85">
+                    {activeTrafficAlert
+                      ? `Perkiraan perlambatan +${activeTrafficAlert.extraMinutes} mnt • sesuai Google Traffic`
+                      : activeRoadworks[0]?.label || "Hati-hati penyempitan jalan di depan"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {typeof focusLat === "number" && typeof focusLng === "number" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFollowMe(false);
+                      mapRef.current?.setView([focusLat, focusLng], 16, {
+                        animate: true,
+                      });
+                    }}
+                    className="rounded-lg bg-white/15 px-2 py-1 text-[10px] font-bold text-white hover:bg-white/25"
+                  >
+                    Lihat
+                  </button>
+                )}
+                {alternativeRoute && (
+                  <button
+                    type="button"
+                    onClick={() => setUseAlternativeRoute((prev) => !prev)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-sky-500"
+                  >
+                    <Route className="h-3 w-3" />
+                    {useAlternativeRoute ? "Rute Utama" : "Alternatif"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Tutup info macet"
+                  onClick={() => setDismissedAlertKey(alertKey)}
+                  className="rounded-lg p-1 text-white/75 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
       {hasDestinationCoords && destLat !== null && destLng !== null && (
         <div
           className={`absolute left-3 right-3 z-[1100] flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-700/80 bg-obsidian-950/95 px-3.5 py-2.5 shadow-2xl ${
@@ -1566,6 +2011,11 @@ function LeafletMapCanvas({
             <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-300">
               <Navigation className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">{destination?.name}</span>
+              {useAlternativeRoute && (
+                <span className="shrink-0 rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] text-sky-300">
+                  Alternatif
+                </span>
+              )}
             </div>
             <p className="mt-0.5 text-xs font-extrabold text-white">
               {localRouteInfo
