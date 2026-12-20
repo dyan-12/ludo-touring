@@ -30,7 +30,6 @@ export interface NativeRadarPermissionStatus {
   locationEnabled?: boolean;
   ignoringBatteryOptimizations: boolean;
   canScheduleExactAlarms?: boolean;
-  canInstallPackages?: boolean;
   serviceRunning: boolean;
   stoppedManually?: boolean;
   notificationTapped?: boolean;
@@ -81,12 +80,6 @@ export interface NativeRadarPluginLike {
   openAppLocationSettings: () => Promise<NativeRadarPermissionStatus>;
   getDiagnosticLogs?: () => Promise<RadarDiagnosticLogsResult>;
   clearDiagnosticLogs?: () => Promise<{ cleared?: boolean }>;
-  installApkUpdate?: (options: { downloadUrl: string }) => Promise<{
-    started?: boolean;
-    needsInstallPermission?: boolean;
-    installedPromptShown?: boolean;
-    alreadyDownloading?: boolean;
-  }>;
   addListener?: (
     eventName: string,
     listenerFunc: (data: {

@@ -16,7 +16,6 @@ import android.os.PowerManager;
 import android.provider.Settings;
 
 import androidx.core.content.ContextCompat;
-import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -34,12 +33,6 @@ import com.google.android.gms.location.LocationServices;
 import com.google.android.gms.location.LocationSettingsRequest;
 import com.google.android.gms.location.Priority;
 import com.google.android.gms.location.SettingsClient;
-
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 
 @CapacitorPlugin(
         name = "NativeRadar",
@@ -66,8 +59,6 @@ import java.net.URL;
         }
 )
 public class NativeRadarPlugin extends Plugin {
-    private volatile boolean updateDownloading = false;
-
     @Override
     public void load() {
         super.load();
@@ -117,11 +108,6 @@ public class NativeRadarPlugin extends Plugin {
             canScheduleExactAlarms = am != null && am.canScheduleExactAlarms();
         }
 
-        boolean canInstallPackages = true;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            canInstallPackages = ctx.getPackageManager().canRequestPackageInstalls();
-        }
-
         boolean locationEnabled = false;
         try {
             LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
@@ -159,7 +145,6 @@ public class NativeRadarPlugin extends Plugin {
         res.put("locationEnabled", locationEnabled);
         res.put("ignoringBatteryOptimizations", ignoringBattery);
         res.put("canScheduleExactAlarms", canScheduleExactAlarms);
-        res.put("canInstallPackages", canInstallPackages);
         res.put("serviceRunning", NativeRadarService.isRunning);
         res.put("stoppedManually", stoppedManually);
         res.put("notificationTapped", MainActivity.consumeNotificationTap());
@@ -301,147 +286,6 @@ public class NativeRadarPlugin extends Plugin {
     @PluginMethod
     public void getPermissionStatus(PluginCall call) {
         call.resolve(buildStatusObject());
-    }
-
-    @PluginMethod
-    public void installApkUpdate(PluginCall call) {
-        String downloadUrl = call.getString("downloadUrl", "https://ludo-touring.vercel.app/api/download-apk");
-        if (downloadUrl == null || !downloadUrl.startsWith("https://")) {
-            call.reject("URL pembaruan tidak valid.");
-            return;
-        }
-
-        Context ctx = getContext();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                && !ctx.getPackageManager().canRequestPackageInstalls()) {
-            try {
-                Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
-                permIntent.setData(Uri.parse("package:" + ctx.getPackageName()));
-                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(permIntent);
-            } catch (Exception ignored) {
-            }
-            JSObject res = new JSObject();
-            res.put("started", false);
-            res.put("needsInstallPermission", true);
-            call.resolve(res);
-            return;
-        }
-
-        if (updateDownloading) {
-            JSObject res = new JSObject();
-            res.put("started", true);
-            res.put("alreadyDownloading", true);
-            call.resolve(res);
-            return;
-        }
-
-        updateDownloading = true;
-        new Thread(() -> {
-            HttpURLConnection conn = null;
-            try {
-                emitProgress(0, "downloading", "");
-                String currentUrl = downloadUrl;
-                for (int hops = 0; hops < 5; hops++) {
-                    URL url = new URL(currentUrl);
-                    conn = (HttpURLConnection) url.openConnection();
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(30000);
-                    conn.setRequestProperty("User-Agent", "LudoTouring-Android-Updater/1.0");
-                    int code = conn.getResponseCode();
-                    if (code == HttpURLConnection.HTTP_MOVED_TEMP
-                            || code == HttpURLConnection.HTTP_MOVED_PERM
-                            || code == HttpURLConnection.HTTP_SEE_OTHER
-                            || code == 307
-                            || code == 308) {
-                        String nextLoc = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        if (nextLoc == null || nextLoc.trim().isEmpty()) {
-                            throw new IllegalStateException("Redirect URL kosong");
-                        }
-                        currentUrl = nextLoc;
-                        continue;
-                    }
-                    break;
-                }
-
-                if (conn == null || conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
-                    throw new IllegalStateException("Gagal mengunduh APK pembaruan (HTTP "
-                            + (conn != null ? conn.getResponseCode() : 0) + ")");
-                }
-
-                long totalBytes = conn.getContentLengthLong();
-                File outFile = new File(ctx.getCacheDir(), "ludo-touring-update.apk");
-                File tmpFile = new File(ctx.getCacheDir(), "ludo-touring-update.apk.tmp");
-                if (tmpFile.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    tmpFile.delete();
-                }
-
-                try (InputStream in = conn.getInputStream();
-                     FileOutputStream out = new FileOutputStream(tmpFile)) {
-                    byte[] buffer = new byte[16384];
-                    long downloaded = 0L;
-                    int lastPercent = -1;
-                    int read;
-                    while ((read = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, read);
-                        downloaded += read;
-                        if (totalBytes > 0) {
-                            int pct = (int) Math.min(99L, (downloaded * 100L) / totalBytes);
-                            if (pct != lastPercent) {
-                                lastPercent = pct;
-                                emitProgress(pct, "downloading", "");
-                            }
-                        }
-                    }
-                    out.flush();
-                }
-
-                if (outFile.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    outFile.delete();
-                }
-                if (!tmpFile.renameTo(outFile)) {
-                    throw new IllegalStateException("Gagal menyimpan file pembaruan APK");
-                }
-
-                emitProgress(100, "installing", "");
-                Uri apkUri = FileProvider.getUriForFile(
-                        ctx,
-                        ctx.getPackageName() + ".fileprovider",
-                        outFile
-                );
-                Intent installIntent = new Intent(Intent.ACTION_VIEW);
-                installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-                installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(installIntent);
-
-                JSObject res = new JSObject();
-                res.put("started", true);
-                res.put("installedPromptShown", true);
-                call.resolve(res);
-            } catch (Exception e) {
-                emitProgress(0, "error", e.getMessage() != null ? e.getMessage() : "Gagal update");
-                call.reject("Gagal memasang pembaruan APK: " + e.getMessage());
-            } finally {
-                if (conn != null) {
-                    conn.disconnect();
-                }
-                updateDownloading = false;
-            }
-        }).start();
-    }
-
-    private void emitProgress(int progress, String status, String message) {
-        JSObject data = new JSObject();
-        data.put("progress", progress);
-        data.put("status", status);
-        if (message != null && !message.isEmpty()) {
-            data.put("message", message);
-        }
-        notifyListeners("apkDownloadProgress", data);
     }
 
     @PluginMethod
